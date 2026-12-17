@@ -11,12 +11,14 @@
 
 ## ⚡ Key Features
 
-- **Multi-Cloud Server Setup (OCI / AWS / GCP / Azure)**: Configure and deploy Minecraft server nodes on Oracle Cloud Infrastructure (with 1-Click OCI REST API Launch), AWS EC2, Google Cloud Compute Engine, or Microsoft Azure VMs with dynamic firewall/security-group CLI commands and 24/7 systemd scripts.
+- **Multi-Cloud Server Setup (OCI / AWS / GCP / Azure)**: One-time provider credentials setup on the Fleet screen plus per-server cloud configuration, 1-Click OCI REST API Launch, and 24/7 systemd scripts.
 - **Aternos Auto-Wake on Join Proxy**: Built-in TCP Wake-on-Join listener that forwards players to your Aternos server when online or automatically triggers wake-up when someone tries to join a sleeping world.
-- **Tailscale Mesh VPN & Public Tunnels**: Zero-port-forwarding private Tailnet support alongside Playit.gg (TCP `25565` + Bedrock UDP `19132`), Pinggy SSH tunnels, and UPnP automatic router port forwarding.
+- **Tailscale Mesh VPN & Public Tunnels**: Zero-port-forwarding private Tailnet support alongside Playit.gg (TCP `25565` + Bedrock UDP `19132`), Pinggy SSH tunnels, and UPnP automatic router port forwarding for local hosting.
+- **Modrinth & CurseForge + Starter Mods**: Dual-source mod/plugin browser with strict loader & Minecraft version compatibility checks, plus automatic starter mod pre-installation (`Fabric API`, `Lithium`, `FerriteCore`, `Spark`, etc.) when creating modded servers.
 - **Server Mode & Engine Control**: Choose `Survival`, `Creative`, `Adventure`, `Hardcore`, or `Spectator` on server creation, with live manifests for Paper, Purpur, Fabric, Vanilla, Forge, and **Bedrock Dedicated Server (BDS)** plus 1-click **GeyserMC + Floodgate** crossplay.
-- **App-Managed Portable Java Runtime**: One-click Adoptium Temurin portable JDK (`Java 21`, `17`, `8`) installation for Windows & macOS (no admin required), plus `winget` / Homebrew system installation.
-- **Live Telemetry, Backups & World Tools**: Dynamic TPS & tick-lag parsing, automated background zip backups (`2h` / `6h` / `24h`), local `.minecraft/saves` & `.zip` world importer/exporter, interactive console macros, and Discord Rich Presence.
+- **App-Managed Portable Java Runtime**: One-click Adoptium Temurin portable JDK (`Java 21`, `17`, `8`) installation for Windows & macOS (no admin required), auto-fallback on boot, plus `winget` / Homebrew system installation.
+- **Backups, Google Drive Sync & World Tools**: Scheduled background zip backups (`2h` / `6h` / `24h`), one-click **Google Drive World Backup**, local `.minecraft/saves` & `.zip` world importer/exporter, embedded server console, and Discord Rich Presence.
+- **Customizable UI & Silent Auto-Updater**: Theme switcher (`Obsidian Violet`, `Emerald Forge`, `Cobalt Sky`, `Crimson Nether`), font density options, custom dialogs/toasts, and silent in-place Windows updates.
 - **Neon Serverless PostgreSQL Sync**: Encrypted cloud synchronization for server instances, cloud configurations, and role-based access control.
 
 ---
@@ -89,5 +91,12 @@ When a version tag is pushed (e.g. `v2.0.0b`), GitHub Actions automatically:
 
 ---
 
+## 🤝 Contributing & Roadmap
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for local development, `oxlint` checks, and PR guidelines.
+- See [TODO.md](TODO.md) for the upcoming **v2.1.0** performance & hosting roadmap.
+
+---
+
 ## 🛡️ License
-Distributed under the MIT License. Developed for high-performance Minecraft communities.
+Distributed under the [MIT License](LICENSE). Developed for high-performance Minecraft communities.

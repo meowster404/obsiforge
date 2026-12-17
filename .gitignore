@@ -23,6 +23,9 @@ build/
 *.tar.gz
 *.dmg
 *.AppImage
+*.blockmap
+latest*.yml
+*.tsbuildinfo
 
 # Secrets & Environment Configurations (CRITICAL: NEVER COMMIT SECRETS)
 .env
@@ -37,6 +40,8 @@ id_rsa*
 servers/
 crash-reports/
 backups/
+runtimes/
+exports/
 obsiforge/
 *.jar
 *.mca
@@ -56,8 +61,4 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
-
-# Developer Notes & Roadmap
-TODO.md
-todo.md
 
