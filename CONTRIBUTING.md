@@ -6,7 +6,7 @@ Thank you for your interest in contributing to **ObsiForge**! Whether you're fix
 
 ## 🛠️ Prerequisites
 
-- **Node.js** 20+ (22 LTS recommended) & **npm**
+- **Node.js** 22.12+ (or 24.x / 26.x or later) & **npm**
 - **Git**
 - Optional for testing local Minecraft servers: **Java 21** (or use ObsiForge's built-in Portable Java Installer)
 

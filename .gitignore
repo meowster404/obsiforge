@@ -50,6 +50,11 @@ obsiforge/
 playit.bin
 .playit/
 
+# Testing & Tooling Caches
+coverage/
+.vitest/
+.vite/
+
 # IDE & OS Files
 .vscode/*
 !.vscode/extensions.json
