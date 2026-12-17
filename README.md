@@ -1,3 +1,5 @@
+<img src="public/obsiforge-icon.png" alt="Project Logo" width="96" />
+
 # ObsiForge // Cyber-Industrial Minecraft Engine Core
 
 ![ObsiForge Version](https://img.shields.io/badge/version-2.0.0b--beta-00e5ff?style=for-the-badge&logo=electron)
