@@ -1,0 +1,9 @@
+# Default owner for all files
+* @meowster404
+
+# Sensitive Electron, Security, CI/CD, and Packaging files
+/electron/ @meowster404
+/.github/ @meowster404
+/package.json @meowster404
+/src/services/neonAuth.ts @meowster404
+/src/utils/crypto.ts @meowster404
