@@ -1,16 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { ServerConfig, JavaRuntime, WorldInfo } from '../types/electron';
+import { ServerConfig, JavaRuntime, WorldInfo, ServerLog } from '../types/electron';
 import { generateObsiForgeAddress } from '../services/neonAuth';
-import { Settings, Globe, Cpu, Save, RefreshCw, Check, Folder, AlertTriangle, Flame, Moon, Compass, Trash2 } from 'lucide-react';
+import { Settings, Globe, Cpu, Save, RefreshCw, Check, Folder, AlertTriangle, Flame, Moon, Compass, Trash2, Terminal } from 'lucide-react';
+import { ConsoleView } from './ConsoleView';
+import { notifyError, notifySuccess } from '../utils/toast';
 
 interface ConfigViewProps {
   server: ServerConfig | null;
+  logs?: ServerLog[];
+  onSendCommand?: (command: string) => void;
+  onClearLogs?: () => void;
   onUpdateServerConfig: (updated: Partial<ServerConfig>) => void;
   onDeleteServer?: (serverId: string) => void;
 }
 
-export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerConfig, onDeleteServer }) => {
-  const [activeTab, setActiveTab] = useState<'visual' | 'world' | 'java'>('visual');
+export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSendCommand, onClearLogs, onUpdateServerConfig, onDeleteServer }) => {
+  const [activeTab, setActiveTab] = useState<'console' | 'visual' | 'world' | 'java'>('console');
   const [properties, setProperties] = useState<Record<string, string>>({});
   const [javaRuntimes, setJavaRuntimes] = useState<JavaRuntime[]>([]);
   const [worldInfo, setWorldInfo] = useState<WorldInfo | null>(null);
@@ -19,6 +24,9 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [resetConfirmInput, setResetConfirmInput] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [javaInstallStatus, setJavaInstallStatus] = useState<string | null>(null);
+  const [installingJava, setInstallingJava] = useState(false);
+  const [installingCrossplay, setInstallingCrossplay] = useState(false);
 
   const loadJavaRuntimes = async () => {
     try {
@@ -82,8 +90,8 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2500);
       await loadWorldInfo();
-    } catch (e) {
-      alert('Error saving properties: ' + e);
+    } catch (e: any) {
+      notifyError('Error saving properties: ' + (e?.message || e));
     }
   };
 
@@ -97,7 +105,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
   const handleResetWorld = async () => {
     if (!server) return;
     if (resetConfirmInput.trim().toUpperCase() !== 'RESET') {
-      alert('Please type "RESET" to confirm world deletion.');
+      notifyError('Please type "RESET" to confirm world deletion.');
       return;
     }
     setResettingWorld(true);
@@ -114,39 +122,56 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
         setResetConfirmInput('');
         setProperties(prev => ({ ...prev, 'level-seed': assignedSeed }));
         await loadWorldInfo();
-        alert(`World reset complete! A new random terrain seed (${assignedSeed}) has been generated and configured. When the server boots, a brand-new world will generate.`);
+        notifySuccess(`World reset complete! New seed: ${assignedSeed}`);
       } else {
-        alert('Failed resetting world.');
+        notifyError('Failed resetting world.');
       }
     } catch (e: any) {
-      alert('Error resetting world: ' + (e.message || e));
+      notifyError('Error resetting world: ' + (e.message || e));
     } finally {
       setResettingWorld(false);
     }
   };
 
   return (
-    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '14px', overflowY: 'auto' }}>
+    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
       {/* Subtabs & Save Status */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '10px' }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button className={`cli-btn ${activeTab === 'console' ? '' : 'cli-btn-muted'}`} onClick={() => setActiveTab('console')}>
+            <Terminal size={13} /> Console
+          </button>
           <button className={`cli-btn ${activeTab === 'visual' ? '' : 'cli-btn-muted'}`} onClick={() => setActiveTab('visual')}>
-            <Settings size={13} /> [ SERVER PROPERTIES ]
+            <Settings size={13} /> Server Properties
           </button>
-          <button className={`cli-btn ${activeTab === 'world' ? 'cli-btn-secondary' : 'cli-btn-muted'}`} onClick={() => setActiveTab('world')}>
-            <Globe size={13} /> [ WORLD &amp; MAP MANAGER ]
+          <button className={`cli-btn ${activeTab === 'world' ? '' : 'cli-btn-muted'}`} onClick={() => setActiveTab('world')}>
+            <Globe size={13} /> World &amp; Map
           </button>
-          <button className={`cli-btn ${activeTab === 'java' ? 'cli-btn-secondary' : 'cli-btn-muted'}`} onClick={() => setActiveTab('java')}>
-            <Cpu size={13} /> [ JAVA &amp; RAM ALLOCATION ]
+          <button className={`cli-btn ${activeTab === 'java' ? '' : 'cli-btn-muted'}`} onClick={() => setActiveTab('java')}>
+            <Cpu size={13} /> Java &amp; Crossplay
           </button>
         </div>
 
         {saveSuccess && (
           <div style={{ color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
-            <Check size={14} /> [ CONFIGURATION PERSISTED SUCCESSFULLY ]
+            <Check size={14} /> Saved
           </div>
         )}
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB 0: EMBEDDED SERVER CONSOLE                                            */}
+      {/* ========================================================================= */}
+      {activeTab === 'console' && (
+        <div className="cli-pane" style={{ flex: 1, minHeight: '460px', overflow: 'hidden' }}>
+          <ConsoleView
+            server={server}
+            logs={logs}
+            onSendCommand={onSendCommand || (() => { })}
+            onClearLogs={onClearLogs || (() => { })}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: VISUAL PROPERTIES EDITOR                                           */}
@@ -190,15 +215,16 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
-                  className="cli-btn"
-                  style={{ borderColor: 'var(--cyan)', color: 'var(--cyan)', fontSize: '11px', padding: '4px 10px' }}
+                  type="button"
+                  className="cli-btn cli-btn-muted"
+                  style={{ fontSize: '11px', padding: '5px 10px' }}
                   onClick={() => {
                     const newAddr = generateObsiForgeAddress(server?.name);
                     onUpdateServerConfig({ tunnelAddress: newAddr });
                   }}
                   title="Generate a new random code for this server"
                 >
-                  <RefreshCw size={12} /> [ REGENERATE ADDRESS ]
+                  <RefreshCw size={12} /> Regenerate Address
                 </button>
               </div>
             </div>
@@ -208,7 +234,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
             {/* Gamemode */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 DEFAULT GAMEMODE (gamemode)
               </label>
               <select
@@ -226,7 +252,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
             {/* Difficulty */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 DIFFICULTY (difficulty)
               </label>
               <select
@@ -244,7 +270,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
             {/* Max Players */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 MAX CONCURRENT PLAYERS (max-players)
               </label>
               <input
@@ -257,7 +283,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
             {/* Server Port */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 NETWORK PORT (server-port)
               </label>
               <input
@@ -271,7 +297,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
             {/* PVP */}
             <div className="cli-pane" style={{ padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)' }}>PLAYER VS PLAYER (pvp)</div>
+                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>PLAYER VS PLAYER (pvp)</div>
                 <div className="text-muted" style={{ fontSize: '10px' }}>Enable or disable combat between players</div>
               </div>
               <button
@@ -285,7 +311,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
             {/* Whitelist */}
             <div className="cli-pane" style={{ padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)' }}>ENFORCE WHITELIST (white-list)</div>
+                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>ENFORCE WHITELIST (white-list)</div>
                 <div className="text-muted" style={{ fontSize: '10px' }}>Only allow players on the whitelist.json</div>
               </div>
               <button
@@ -298,7 +324,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
             {/* Spawn Protection */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 SPAWN PROTECTION RADIUS (spawn-protection)
               </label>
               <input
@@ -311,7 +337,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
             {/* View Distance */}
             <div className="cli-pane" style={{ padding: '12px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                 SIMULATION &amp; VIEW DISTANCE (view-distance: {properties['view-distance'] || '10'} chunks)
               </label>
               <input
@@ -320,14 +346,14 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
                 max="32"
                 value={properties['view-distance'] || '10'}
                 onChange={(e) => handlePropertyChange('view-distance', e.target.value)}
-                style={{ width: '100%', accentColor: 'var(--primary)' }}
+                style={{ width: '100%', accentColor: 'var(--accent)' }}
               />
             </div>
           </div>
 
           {/* MOTD Input */}
           <div className="cli-pane" style={{ padding: '12px' }}>
-            <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
               MESSAGE OF THE DAY (motd)
             </label>
             <input
@@ -429,7 +455,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
                 <div>
-                  <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                     LEVEL TYPE / WORLD PRESET (level-type):
                   </label>
                   <select
@@ -446,7 +472,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
                 </div>
 
                 <div>
-                  <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
                     GENERATE STRUCTURES (generate-structures):
                   </label>
                   <select
@@ -525,58 +551,57 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
           </div>
 
           {/* Danger Zone: Regenerate / Reset World */}
-          <div className="cli-pane" style={{ padding: '14px', border: '1px solid #ff4444', background: '#140505' }}>
+          <div className="cli-pane" style={{ padding: '14px 16px', border: '1px solid rgba(239, 68, 68, 0.4)', background: 'rgba(239, 68, 68, 0.05)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#ff4444', fontWeight: 800, fontSize: '13px' }}>
-                  <AlertTriangle size={16} /> [ DANGER ZONE: REGENERATE &amp; RESET WORLD ]
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--error)', fontWeight: 600, fontSize: '13px' }}>
+                  <AlertTriangle size={15} /> Regenerate &amp; Reset World
                 </div>
-                <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px', maxWidth: '650px', lineHeight: '1.4' }}>
-                  Permanently deletes existing terrain chunks, buildings, player inventories, and structures in <code>/{properties['level-name'] || 'world'}</code>.
-                  A fresh high-entropy random world seed will be automatically generated and assigned, producing clean uncorrupted terrain on next server boot.
+                <div className="text-muted" style={{ fontSize: '12px', marginTop: '4px', maxWidth: '650px', lineHeight: '1.45' }}>
+                  Permanently deletes existing terrain chunks, buildings, player inventories, and structures in <code>/{properties['level-name'] || 'world'}</code> and generates a fresh random seed.
                 </div>
               </div>
 
               <button
-                className="cli-btn"
-                style={{ borderColor: '#ff4444', color: '#ff4444', fontWeight: 800, padding: '8px 16px' }}
+                type="button"
+                className="cli-btn cli-btn-danger"
                 onClick={() => setShowResetDialog(true)}
               >
-                [ ⚠ RESET &amp; REGENERATE WORLD ]
+                <AlertTriangle size={13} /> Reset &amp; Regenerate World
               </button>
             </div>
 
             {/* Confirmation Dialog */}
             {showResetDialog && (
-              <div style={{ marginTop: '14px', borderTop: '1px dashed #ff4444', paddingTop: '12px', background: '#200707', padding: '12px' }}>
-                <div style={{ fontSize: '12px', color: '#ff7777', fontWeight: 700, marginBottom: '8px' }}>
-                  CONFIRMATION REQUIRED: Type <strong style={{ color: '#fff' }}>RESET</strong> below to confirm permanent deletion of existing world files:
+              <div style={{ marginTop: '14px', borderTop: '1px solid rgba(239, 68, 68, 0.25)', paddingTop: '12px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--error)', fontWeight: 500, marginBottom: '8px' }}>
+                  Type <strong style={{ color: 'var(--text-primary)' }}>RESET</strong> below to confirm permanent deletion of world files:
                 </div>
-                <div style={{ display: 'flex', gap: '8px', maxWidth: '400px' }}>
+                <div style={{ display: 'flex', gap: '8px', maxWidth: '420px' }}>
                   <input
                     type="text"
                     className="cli-input"
                     value={resetConfirmInput}
                     onChange={(e) => setResetConfirmInput(e.target.value)}
                     placeholder="Type RESET here..."
-                    style={{ borderColor: '#ff4444' }}
                   />
                   <button
-                    className="cli-btn"
-                    style={{ borderColor: '#ff4444', color: '#ff4444', fontWeight: 800 }}
+                    type="button"
+                    className="cli-btn cli-btn-danger"
                     onClick={handleResetWorld}
                     disabled={resettingWorld}
                   >
-                    {resettingWorld ? '[ RESETTING... ]' : '[ CONFIRM RESET ]'}
+                    {resettingWorld ? 'Resetting...' : 'Confirm Reset'}
                   </button>
                   <button
+                    type="button"
                     className="cli-btn cli-btn-muted"
                     onClick={() => {
                       setShowResetDialog(false);
                       setResetConfirmInput('');
                     }}
                   >
-                    [ CANCEL ]
+                    Cancel
                   </button>
                 </div>
               </div>
@@ -585,23 +610,23 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
 
           {/* Danger Zone: Delete Server Node */}
           {onDeleteServer && server && (
-            <div className="cli-pane" style={{ padding: '14px', border: '1px solid #ff4444', background: '#1c0707' }}>
+            <div className="cli-pane" style={{ padding: '14px 16px', border: '1px solid rgba(239, 68, 68, 0.4)', background: 'rgba(239, 68, 68, 0.05)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#ff4444', fontWeight: 800, fontSize: '13px' }}>
-                    <Trash2 size={16} /> [ DANGER ZONE: PERMANENTLY DELETE SERVER NODE ]
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--error)', fontWeight: 600, fontSize: '13px' }}>
+                    <Trash2 size={15} /> Permanently Delete Server
                   </div>
-                  <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px', maxWidth: '650px', lineHeight: '1.4' }}>
-                    Permanently terminates process and deletes server node <strong>{server.name}</strong> ({server.engine.toUpperCase()}), including worlds, plugins, mods, and configuration.
+                  <div className="text-muted" style={{ fontSize: '12px', marginTop: '4px', maxWidth: '650px', lineHeight: '1.45' }}>
+                    Terminates process and deletes server <strong>{server.name}</strong> ({server.engine.toUpperCase()}), including worlds, plugins, mods, and configuration.
                   </div>
                 </div>
 
                 <button
+                  type="button"
                   className="cli-btn cli-btn-danger"
-                  style={{ fontWeight: 800, padding: '8px 18px' }}
                   onClick={() => onDeleteServer(server.id)}
                 >
-                  <Trash2 size={13} /> [ 🗑 DELETE SERVER INSTANCE ]
+                  <Trash2 size={13} /> Delete Server Instance
                 </button>
               </div>
             </div>
@@ -640,10 +665,87 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
               </select>
             </div>
 
-            <div className="text-muted" style={{ fontSize: '11px', lineHeight: '1.5' }}>
+            <div className="text-muted" style={{ fontSize: '11px', lineHeight: '1.5', marginBottom: '12px' }}>
               * Minecraft 1.20.5+ requires Java 21.<br />
               * Minecraft 1.17 to 1.20.4 requires Java 17.<br />
               * Minecraft 1.16.5 and below runs on Java 8 or Java 11.
+            </div>
+
+            {/* Automated Portable Java Installer & Winget */}
+            <div style={{ borderTop: '1px dashed #143314', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--cyan)' }}>
+                APP-MANAGED PORTABLE ADOPTIUM TEMURIN RUNTIME (NO ADMIN REQUIRED):
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[21, 17, 8].map((ver) => (
+                  <button
+                    key={ver}
+                    type="button"
+                    className="cli-btn"
+                    disabled={installingJava}
+                    onClick={async () => {
+                      setInstallingJava(true);
+                      setJavaInstallStatus(`Downloading & extracting Portable Adoptium Java ${ver}...`);
+                      const res = await window.mcServerAPI.installPortableJava(ver);
+                      setInstallingJava(false);
+                      setJavaInstallStatus(res.message || (res.success ? `Java ${ver} ready!` : 'Failed.'));
+                      if (res.success && res.javaPath) {
+                        onUpdateServerConfig({ javaPath: res.javaPath });
+                        loadJavaRuntimes();
+                      }
+                    }}
+                  >
+                    Install Portable Java {ver}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="cli-btn cli-btn-secondary"
+                  disabled={installingJava}
+                  onClick={async () => {
+                    setInstallingJava(true);
+                    setJavaInstallStatus('Running system Java installer...');
+                    const res = await window.mcServerAPI.installSystemJavaWinget();
+                    setInstallingJava(false);
+                    setJavaInstallStatus(res.message || 'Done.');
+                    if (res.success) loadJavaRuntimes();
+                  }}
+                >
+                  Install System Java
+                </button>
+              </div>
+              {javaInstallStatus && (
+                <div style={{ fontSize: '11px', color: 'var(--primary)', marginTop: '4px' }}>
+                  &gt; {javaInstallStatus}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bedrock & Pocket Edition Crossplay (GeyserMC + Floodgate) */}
+          <div className="cli-pane" style={{ padding: '14px' }}>
+            <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
+              <span>&gt; JAVA + BEDROCK CROSSPLAY BRIDGE (GEYSERMC + FLOODGATE)</span>
+              <span className="text-cyan">[TCP 25565 + UDP 19132]</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+              <div className="text-muted" style={{ fontSize: '11px', flex: 1, minWidth: '240px' }}>
+                Installs Geyser-Spigot &amp; Floodgate into <code>plugins/</code> so Bedrock / Pocket Edition (iOS, Android, Consoles, Windows) players can join your Paper/Purpur server on UDP 19132.
+              </div>
+              <button
+                type="button"
+                className="cli-btn"
+                disabled={installingCrossplay || !server}
+                onClick={async () => {
+                  if (!server) return;
+                  setInstallingCrossplay(true);
+                  const res = await window.mcServerAPI.installCrossplay(server.id);
+                  setInstallingCrossplay(false);
+                  setJavaInstallStatus(res.message || (res.success ? 'Crossplay installed!' : 'Failed.'));
+                }}
+              >
+                {installingCrossplay ? 'Installing...' : 'Install Geyser + Floodgate'}
+              </button>
             </div>
           </div>
 
@@ -665,7 +767,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
                   max="24"
                   value={server?.minRam || 2}
                   onChange={(e) => onUpdateServerConfig({ minRam: parseInt(e.target.value, 10) })}
-                  style={{ width: '100%', accentColor: 'var(--primary)' }}
+                  style={{ width: '100%', accentColor: 'var(--accent)' }}
                 />
               </div>
 
@@ -679,7 +781,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, onUpdateServerCo
                   max="24"
                   value={server?.maxRam || 4}
                   onChange={(e) => onUpdateServerConfig({ maxRam: parseInt(e.target.value, 10) })}
-                  style={{ width: '100%', accentColor: 'var(--primary)' }}
+                  style={{ width: '100%', accentColor: 'var(--accent)' }}
                 />
               </div>
             </div>

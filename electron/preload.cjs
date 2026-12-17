@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   createBackup: (serverId, name) => ipcRenderer.invoke('server:create-backup', serverId, name),
   restoreBackup: (serverId, fileName) => ipcRenderer.invoke('server:restore-backup', serverId, fileName),
   deleteBackup: (serverId, fileName) => ipcRenderer.invoke('server:delete-backup', serverId, fileName),
+  backupToGoogleDrive: (serverId, drivePath, webhookUrl) => ipcRenderer.invoke('backup:to-google-drive', serverId, drivePath, webhookUrl),
 
   // Crash diagnostics & Watchdog
   getCrashReports: (serverId) => ipcRenderer.invoke('server:get-crash-reports', serverId),
@@ -56,6 +57,28 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   getTunnelInfo: (serverId) => ipcRenderer.invoke('server:get-tunnel-info', serverId),
   startPlayitTunnel: () => ipcRenderer.invoke('tunnel:start-playit'),
   stopPlayitTunnel: () => ipcRenderer.invoke('tunnel:stop-playit'),
+
+  // Aternos Wake-on-Join Proxy
+  startAternosWakeProxy: (config) => ipcRenderer.invoke('aternos:start-wake-proxy', config),
+  stopAternosWakeProxy: () => ipcRenderer.invoke('aternos:stop-wake-proxy'),
+  getAternosWakeStatus: () => ipcRenderer.invoke('aternos:get-wake-status'),
+
+  // Java Runtime Manager
+  installPortableJava: (majorVersion) => ipcRenderer.invoke('java:install-portable', majorVersion),
+  installSystemJavaWinget: () => ipcRenderer.invoke('java:install-winget'),
+
+  // Crossplay (GeyserMC + Floodgate)
+  installCrossplay: (serverId) => ipcRenderer.invoke('server:install-crossplay', serverId),
+
+  // World Save Importer & Exporter
+  listLocalMinecraftSaves: () => ipcRenderer.invoke('world:list-local-saves'),
+  importWorldSave: (serverId, sourcePath) => ipcRenderer.invoke('world:import-save', serverId, sourcePath),
+  exportWorldSave: (serverId) => ipcRenderer.invoke('world:export-save', serverId),
+
+  // Direct OCI Launch, UPnP & Discord RPC
+  launchOciInstance: (config) => ipcRenderer.invoke('oci:launch-instance', config),
+  forwardPortUpnp: (port) => ipcRenderer.invoke('network:upnp-forward', port),
+  updateDiscordRpc: (payload) => ipcRenderer.invoke('discord:update-rpc', payload),
 
   // Event Listeners
   onServerLog: (callback) => {
@@ -77,6 +100,11 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('tunnel:log', handler);
     return () => ipcRenderer.removeListener('tunnel:log', handler);
+  },
+  onAternosWakeLog: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('aternos:wake-log', handler);
+    return () => ipcRenderer.removeListener('aternos:wake-log', handler);
   },
   onDownloadProgress: (callback) => {
     const handler = (_event, data) => callback(data);

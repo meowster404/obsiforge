@@ -85,10 +85,19 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     return true;
   });
 
-  const quickCommands = ['save-all', 'list', 'tps', 'reload', 'whitelist list', 'difficulty'];
+  const quickCommands = [
+    'save-all',
+    'list',
+    'tps',
+    'weather clear',
+    'time set day',
+    'gamerule keepInventory true',
+    'whitelist list',
+    'reload'
+  ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)' }}>
       {/* Console Toolbar */}
       <div style={{
         display: 'flex',
@@ -96,28 +105,29 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         justifyContent: 'space-between',
         padding: '6px 12px',
         borderBottom: '1px solid var(--border)',
-        background: '#0d130d',
+        background: 'var(--bg-elevated)',
         gap: '10px',
         flexWrap: 'wrap'
       }}>
         {/* Left: Filter Level */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span className="text-muted" style={{ fontSize: '11px' }}>FILTER:</span>
+          <span className="text-muted" style={{ fontSize: '11px', fontWeight: 600 }}>Filter:</span>
           {(['ALL', 'INFO', 'WARN', 'ERROR'] as const).map(lvl => (
             <button
               key={lvl}
               onClick={() => setFilterLevel(lvl)}
               style={{
-                background: filterLevel === lvl ? 'var(--primary)' : 'transparent',
-                color: filterLevel === lvl ? '#000' : 'var(--primary)',
-                border: '1px solid var(--border)',
-                padding: '2px 8px',
+                background: filterLevel === lvl ? 'var(--accent)' : 'var(--bg-input)',
+                color: filterLevel === lvl ? '#ffffff' : 'var(--muted-text)',
+                border: `1px solid ${filterLevel === lvl ? 'var(--accent)' : 'var(--border)'}`,
+                borderRadius: 'var(--radius-sm)',
+                padding: '3px 9px',
                 fontSize: '11px',
                 cursor: 'pointer',
-                fontWeight: filterLevel === lvl ? 800 : 400
+                fontWeight: filterLevel === lvl ? 600 : 500
               }}
             >
-              [{lvl}]
+              {lvl}
             </button>
           ))}
         </div>
@@ -143,23 +153,23 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
             style={{ padding: '3px 8px', fontSize: '11px' }}
             title="Toggle autoscroll"
           >
-            <ArrowDownCircle size={12} /> [{autoScroll ? 'AUTOSCROLL: ON' : 'AUTOSCROLL: OFF'}]
+            <ArrowDownCircle size={12} /> {autoScroll ? 'Autoscroll: On' : 'Autoscroll: Off'}
           </button>
           <button
             onClick={handleExportLogs}
             className="cli-btn cli-btn-muted"
-            style={{ padding: '3px 8px', fontSize: '11px' }}
+            style={{ padding: '4px 9px', fontSize: '11px' }}
             title="Export logs to file"
           >
-            <Download size={12} /> [EXPORT]
+            <Download size={12} /> Export
           </button>
           <button
             onClick={onClearLogs}
             className="cli-btn cli-btn-muted"
-            style={{ padding: '3px 8px', fontSize: '11px' }}
+            style={{ padding: '4px 9px', fontSize: '11px' }}
             title="Clear display buffer"
           >
-            <Trash2 size={12} /> [CLEAR]
+            <Trash2 size={12} /> Clear
           </button>
         </div>
       </div>
@@ -170,10 +180,10 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           flex: 1,
           overflowY: 'auto',
           padding: '12px',
-          background: '#070a07',
-          fontFamily: "'JetBrains Mono', Consolas, monospace",
+          background: 'var(--bg-input)',
+          fontFamily: 'var(--font-mono)',
           fontSize: '12px',
-          lineHeight: '1.45',
+          lineHeight: '1.5',
           borderBottom: '1px solid var(--border)'
         }}
       >
@@ -202,31 +212,17 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         alignItems: 'center',
         gap: '6px',
         padding: '4px 12px',
-        background: '#0b0f0b',
-        borderBottom: '1px dashed #143314',
+        background: 'var(--bg-pane)',
+        borderBottom: '1px solid var(--border)',
         overflowX: 'auto'
       }}>
-        <span className="text-muted" style={{ fontSize: '10px' }}>SHORTCUTS:</span>
+        <span className="text-muted" style={{ fontSize: '10px', fontWeight: 600 }}>Macros:</span>
         {quickCommands.map(cmd => (
           <button
             key={cmd}
             onClick={() => onSendCommand(cmd)}
-            style={{
-              background: 'transparent',
-              color: 'var(--muted-text)',
-              border: '1px solid #143314',
-              padding: '1px 6px',
-              fontSize: '10px',
-              cursor: 'pointer'
-            }}
-            onMouseEnter={(e) => {
-              (e.target as HTMLElement).style.borderColor = 'var(--primary)';
-              (e.target as HTMLElement).style.color = 'var(--primary)';
-            }}
-            onMouseLeave={(e) => {
-              (e.target as HTMLElement).style.borderColor = '#143314';
-              (e.target as HTMLElement).style.color = 'var(--muted-text)';
-            }}
+            className="pill-chip"
+            style={{ padding: '2px 9px', fontSize: '11px' }}
           >
             /{cmd}
           </button>
@@ -239,31 +235,43 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         style={{
           display: 'flex',
           alignItems: 'center',
-          padding: '8px 12px',
-          background: '#050805',
-          gap: '8px'
+          padding: '10px 14px',
+          background: 'var(--bg-elevated)',
+          gap: '10px'
         }}
       >
-        <span style={{ color: 'var(--primary)', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
-          mc-admin@{server?.name?.toLowerCase().replace(/\s+/g, '_') || 'node'}:~$
+        <span style={{ color: 'var(--amethyst)', fontFamily: 'var(--font-mono)', fontWeight: 600, fontSize: '12px', whiteSpace: 'nowrap' }}>
+          {server?.name?.toLowerCase().replace(/\s+/g, '_') || 'node'}:~$
         </span>
         <input
           type="text"
+          list="obsiforge-cmd-autocomplete"
           className="cli-input"
           style={{ flex: 1, padding: '7px 10px', fontSize: '12px' }}
-          placeholder="Type Minecraft command (e.g. op Steve, say Server rebooting, save-all, stop)..."
+          placeholder="Type Minecraft command (e.g. op Steve, weather clear, gamerule keepInventory true, save-all)..."
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={handleKeyDown}
           autoFocus
         />
+        <datalist id="obsiforge-cmd-autocomplete">
+          {quickCommands.map(c => <option key={c} value={c} />)}
+          <option value="op " />
+          <option value="deop " />
+          <option value="kick " />
+          <option value="ban " />
+          <option value="say " />
+          <option value="difficulty normal" />
+          <option value="difficulty hard" />
+          <option value="stop" />
+        </datalist>
         <button
           type="submit"
           className="cli-btn"
           style={{ fontWeight: 700 }}
           disabled={!server || server.status !== 'running'}
         >
-          <Send size={13} /> [ EXECUTE ]
+          <Send size={13} /> Execute
         </button>
       </form>
     </div>

@@ -3,6 +3,7 @@ import { ServerConfig, PlayersData } from '../types/electron';
 import { Users, Shield, UserX, AlertTriangle, UserCheck, ShieldAlert, Plus, Trash2, Ban, ShieldCheck, EyeOff, Lock, CheckCircle } from 'lucide-react';
 
 import { ObsiUser } from '../services/neonAuth';
+import { notifyError, notifySuccess } from '../utils/toast';
 
 interface PlayersViewProps {
   server: ServerConfig | null;
@@ -20,7 +21,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
   });
 
   // Dynamic online players populated via server logs & queries
-  const [onlinePlayers, setOnlinePlayers] = useState<Array<{ name: string; ip: string; ping: number; isOp: boolean; warnings: number }>>([]);
+  const [onlinePlayers, setOnlinePlayers] = useState<Array<{ name: string; ip: string; ping: number | null; isOp: boolean; warnings: number }>>([]);
 
   const [inputName, setInputName] = useState('');
   const [banReason, setBanReason] = useState('Violating server rules');
@@ -58,8 +59,21 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
           const pIp = joinMatch[2] || 'Connected';
           setOnlinePlayers(prev => {
             if (prev.some(p => p.name.toLowerCase() === pName.toLowerCase())) return prev;
-            return [...prev, { name: pName, ip: pIp, ping: 15, isOp: false, warnings: 0 }];
+            return [...prev, { name: pName, ip: pIp, ping: null, isOp: false, warnings: 0 }];
           });
+        }
+        // Match ping output (e.g. "PlayerName's ping is 42ms" or "ping: 42ms")
+        const pingMatch = line.match(/([a-zA-Z0-9_]{2,16})(?:'s)?\s+(?:ping|latency)(?:\s+is)?[:\s]+(\d+)\s*ms/i);
+        if (pingMatch) {
+          const pName = pingMatch[1];
+          const pingVal = parseInt(pingMatch[2], 10);
+          setOnlinePlayers(prev => prev.map(p => p.name.toLowerCase() === pName.toLowerCase() ? { ...p, ping: pingVal } : p));
+        }
+        // Match warning / violation log lines
+        const warnMatch = line.match(/(?:WARN|VIOLATION|ANTI-?CHEAT).*?\b([a-zA-Z0-9_]{2,16})\b/i);
+        if (warnMatch) {
+          const pName = warnMatch[1];
+          setOnlinePlayers(prev => prev.map(p => p.name.toLowerCase() === pName.toLowerCase() ? { ...p, warnings: p.warnings + 1 } : p));
         }
         // Match player leave
         const leaveMatch = line.match(/(?:INFO\]:\s+|^)([a-zA-Z0-9_]{2,16})\s+(?:left the game|lost connection:)/i);
@@ -142,19 +156,20 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
       const res = await window.mcServerAPI.applyAntiCheatShield(server.id);
       if (res && res.success) {
         setShieldSuccessMsg(res.message || 'Anti-Cheat & Exploit Hardening Shield successfully enforced!');
+        notifySuccess('Anti-Cheat Shield deployed.');
         setTimeout(() => setShieldSuccessMsg(null), 5000);
       } else {
-        alert('Failed applying anti-cheat shield: ' + (res?.message || 'Unknown error'));
+        notifyError('Failed applying anti-cheat shield: ' + (res?.message || 'Unknown error'));
       }
     } catch (e: any) {
-      alert('Error applying anti-cheat shield: ' + (e.message || e));
+      notifyError('Error applying anti-cheat shield: ' + (e.message || e));
     } finally {
       setApplyingShield(false);
     }
   };
 
   return (
-    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '14px', overflowY: 'auto' }}>
+    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
       {/* Subtabs */}
       <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border)', paddingBottom: '10px', overflowX: 'auto' }}>
         <button className={`cli-btn ${subTab === 'online' ? '' : 'cli-btn-muted'}`} onClick={() => setSubTab('online')}>
@@ -230,28 +245,28 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                           style={{ padding: '2px 6px', fontSize: '10px', marginRight: '4px' }}
                           onClick={() => player.isOp ? handleDeopPlayer(player.name) : handleOpPlayer(player.name)}
                         >
-                          {player.isOp ? '[DE-OP]' : '[OP]'}
+                          {player.isOp ? 'De-Op' : 'Op'}
                         </button>
                         <button
                           className="cli-btn cli-btn-secondary"
                           style={{ padding: '2px 6px', fontSize: '10px', marginRight: '4px' }}
                           onClick={() => handleWarnPlayer(player.name)}
                         >
-                          [WARN]
+                          Warn
                         </button>
                         <button
                           className="cli-btn cli-btn-danger"
                           style={{ padding: '2px 6px', fontSize: '10px', marginRight: '4px' }}
                           onClick={() => handleKickPlayer(player.name)}
                         >
-                          [KICK]
+                          Kick
                         </button>
                         <button
                           className="cli-btn cli-btn-danger"
                           style={{ padding: '2px 6px', fontSize: '10px' }}
                           onClick={() => handleBanPlayer(player.name)}
                         >
-                          [BAN]
+                          Ban
                         </button>
                       </td>
                     </tr>
@@ -282,7 +297,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                 onChange={(e) => setInputName(e.target.value)}
               />
               <button className="cli-btn" onClick={() => { handleOpPlayer(inputName); setInputName(''); }}>
-                <Plus size={13} /> [ GRANT OP ]
+                <Plus size={13} /> Grant Op
               </button>
             </div>
 
@@ -325,7 +340,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                       <td>{op.bypassesPlayerLimit ? 'YES' : 'NO'}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button className="cli-btn cli-btn-danger" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleDeopPlayer(op.name)}>
-                          <Trash2 size={10} /> [ REVOKE ]
+                          <Trash2 size={10} /> Revoke
                         </button>
                       </td>
                     </tr>
@@ -356,10 +371,10 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                 onChange={(e) => setInputName(e.target.value)}
               />
               <button className="cli-btn" onClick={() => handleWhitelistAdd(inputName)}>
-                <Plus size={13} /> [ ADD TO WHITELIST ]
+                <Plus size={13} /> Add to Whitelist
               </button>
               <button className="cli-btn cli-btn-secondary" onClick={() => onSendCommand('whitelist reload')}>
-                [ RELOAD WHITELIST ]
+                Reload Whitelist
               </button>
             </div>
 
@@ -385,7 +400,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                       <td className="text-muted" style={{ fontSize: '11px' }}>{w.uuid || 'N/A'}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button className="cli-btn cli-btn-danger" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleWhitelistRemove(w.name)}>
-                          <Trash2 size={10} /> [ REMOVE ]
+                          <Trash2 size={10} /> Remove
                         </button>
                       </td>
                     </tr>
@@ -423,7 +438,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                 onChange={(e) => setBanReason(e.target.value)}
               />
               <button className="cli-btn cli-btn-danger" onClick={() => { handleBanPlayer(inputName); setInputName(''); }}>
-                <Ban size={13} /> [ BAN TARGET ]
+                <Ban size={13} /> Ban Target
               </button>
             </div>
 
@@ -453,7 +468,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({ server, currentUser, o
                       <td className="text-muted">{b.created || 'N/A'}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button className="cli-btn cli-btn-muted" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handlePardonPlayer(b.name)}>
-                          [ PARDON ]
+                          Pardon
                         </button>
                       </td>
                     </tr>

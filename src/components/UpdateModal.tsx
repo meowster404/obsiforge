@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UpdateInfo, gitHubUpdater, APP_CURRENT_VERSION } from '../services/updater';
-import { RefreshCw, CheckCircle, AlertCircle, X, Shield, ArrowUpRight, Rocket, Loader, AlertTriangle } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, X, ArrowUpRight, Rocket, Loader, AlertTriangle } from 'lucide-react';
+import { customConfirm } from '../utils/dialog';
 
 interface UpdateModalProps {
   isOpen: boolean;
@@ -56,9 +57,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const handleInstallUpdate = async () => {
     if (!updateInfo?.downloadUrl) return;
 
-    if (!confirm(`Are you sure you want to install ObsiForge v${updateInfo.latestVersion}?\n\nObsiForge will download the update package in the background and launch the installer to cleanly replace the old version without duplicates.`)) {
-      return;
-    }
+    const ok = await customConfirm(
+      `Install ObsiForge v${updateInfo.latestVersion}?\n\nObsiForge will download and apply the update silently, then relaunch automatically.`,
+      { title: 'Install Update', confirmLabel: 'Update & Restart' }
+    );
+    if (!ok) return;
 
     setIsDownloading(true);
     setErrorMsg(null);
@@ -87,31 +90,27 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      background: 'rgba(0, 0, 0, 0.88)',
+      background: 'rgba(6, 7, 10, 0.82)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 10006,
       padding: '20px'
     }}>
-      <div className="crt-overlay" />
-
       <div className="cli-pane" style={{
-        width: '600px',
+        width: '560px',
         maxWidth: '95vw',
-        border: hasUpdate ? '1px solid var(--secondary)' : '1px solid var(--primary)',
-        background: '#07120a',
-        boxShadow: hasUpdate ? '0 0 25px rgba(255, 176, 0, 0.2)' : '0 0 25px rgba(51, 255, 0, 0.15)'
+        boxShadow: 'var(--shadow-md)'
       }}>
         {/* Header */}
-        <div className="cli-pane-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Shield size={14} color={hasUpdate ? 'var(--secondary)' : 'var(--primary)'} />
-            <span style={{ fontWeight: 800 }}>OBSIFORGE // IN-APP UPDATE ENGINE</span>
+        <div className="cli-pane-header" style={{ padding: '12px 16px' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
+            <img src="./obsiforge-icon.svg" alt="ObsiForge" style={{ width: '18px', height: '18px' }} />
+            <span style={{ fontWeight: 700, fontSize: '13px' }}>Software Updates</span>
           </span>
           {!isDownloading && (
-            <button className="cli-btn cli-btn-muted" style={{ padding: '1px 6px' }} onClick={handleClose}>
-              <X size={12} />
+            <button className="cli-btn cli-btn-muted" style={{ padding: '4px 7px' }} onClick={handleClose} aria-label="Close">
+              <X size={13} />
             </button>
           )}
         </div>
@@ -120,9 +119,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Status Banner */}
           <div style={{
-            padding: '12px 16px',
-            background: hasUpdate ? 'rgba(255, 176, 0, 0.08)' : 'rgba(51, 255, 0, 0.08)',
-            border: `1px solid ${hasUpdate ? 'var(--secondary)' : 'var(--primary)'}`,
+            padding: '12px 14px',
+            background: 'var(--bg-input)',
+            border: `1px solid ${hasUpdate ? 'var(--accent-border)' : 'var(--border)'}`,
+            borderRadius: 'var(--radius-sm)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -131,28 +131,28 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               {hasUpdate ? (
-                <AlertCircle size={22} color="var(--secondary)" />
+                <AlertCircle size={20} color="var(--accent)" />
               ) : (
-                <CheckCircle size={22} color="var(--primary)" />
+                <CheckCircle size={20} color="var(--primary)" />
               )}
               <div>
-                <div style={{ fontSize: '13px', fontWeight: 800, color: hasUpdate ? 'var(--secondary)' : 'var(--primary)' }}>
-                  {hasUpdate ? `NEW UPDATE AVAILABLE: v${updateInfo?.latestVersion}` : 'OBSIFORGE IS UP TO DATE'}
+                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {hasUpdate ? `Update available: v${updateInfo?.latestVersion}` : 'ObsiForge is up to date'}
                 </div>
-                <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-                  Current Version: <strong className="text-primary">v{APP_CURRENT_VERSION}</strong> &bull; Channel: <strong className={APP_CURRENT_VERSION.endsWith('b') ? 'text-amber' : 'text-primary'}>{APP_CURRENT_VERSION.endsWith('b') ? 'Public Beta' : 'Official Release'}</strong>
+                <div className="text-muted" style={{ fontSize: '11.5px', marginTop: '2px' }}>
+                  Current: <strong className="text-primary">v{APP_CURRENT_VERSION}</strong> · Channel: <strong className="text-amethyst">{APP_CURRENT_VERSION.endsWith('b') ? 'Public Beta' : 'Release'}</strong>
                 </div>
               </div>
             </div>
 
             <button
               className="cli-btn cli-btn-muted"
-              style={{ fontSize: '11px', padding: '4px 10px', display: 'flex', alignItems: 'center', gap: '6px' }}
+              style={{ fontSize: '11px', padding: '5px 10px' }}
               onClick={handleManualCheck}
               disabled={checking || isDownloading}
             >
-              <RefreshCw size={11} className={checking ? 'animate-spin' : ''} />
-              <span>{checking ? 'CHECKING...' : '[ CHECK AGAIN ]'}</span>
+              <RefreshCw size={12} className={checking ? 'animate-spin' : ''} />
+              <span>{checking ? 'Checking...' : 'Check Again'}</span>
             </button>
           </div>
 
@@ -303,14 +303,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           )}
 
           {/* Footer */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #143314', paddingTop: '10px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border)', paddingTop: '12px', marginTop: '4px' }}>
             <button
               className="cli-btn cli-btn-muted"
               style={{ padding: '6px 16px' }}
               onClick={handleClose}
               disabled={isDownloading}
             >
-              [ {isDownloading ? 'UPDATING IN BACKGROUND...' : 'CLOSE'} ]
+              {isDownloading ? 'Updating in background...' : 'Close'}
             </button>
           </div>
         </div>

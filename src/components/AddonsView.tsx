@@ -2,13 +2,23 @@ import React, { useState, useEffect } from 'react';
 import { ServerConfig, AddonItem } from '../types/electron';
 import { Package, Search, Download, Trash2, Power, AlertTriangle, CheckCircle, ExternalLink, RefreshCw, Star } from 'lucide-react';
 import axios from 'axios';
+import { loadAppPreferences } from '../utils/appPreferences';
+import { customConfirm } from '../utils/dialog';
+import { notifyError } from '../utils/toast';
 
 interface AddonsViewProps {
   server: ServerConfig | null;
 }
 
+type AddonSource = 'modrinth' | 'curseforge';
 type ContentTypeFilter = 'all' | 'mod' | 'plugin' | 'modpack' | 'resourcepack' | 'datapack' | 'shader';
 type SortFilter = 'downloads' | 'relevance' | 'updated' | 'follows';
+
+function extractCleanMcVersion(raw?: string): string {
+  if (!raw) return '';
+  const match = raw.match(/(\d+\.\d+(?:\.\d+)?)/);
+  return match ? match[1] : raw.trim();
+}
 
 interface ModrinthHit {
   project_id: string;
@@ -35,6 +45,8 @@ interface DependencyItem {
 }
 
 export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
+  const [addonSource, setAddonSource] = useState<AddonSource>('modrinth');
+  const [cfApiKey, setCfApiKey] = useState<string>(() => loadAppPreferences().curseForgeApiKey || '');
   const [activeSubTab, setActiveSubTab] = useState<'installed' | 'browser'>('browser');
   const [installedAddons, setInstalledAddons] = useState<AddonItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -81,19 +93,75 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
 
   const handleDeleteAddon = async (item: AddonItem) => {
     if (!server) return;
-    if (confirm(`CONFIRM REMOVAL: Delete "${item.name}"?`)) {
+    const ok = await customConfirm(`Delete "${item.name}" from this server?`, {
+      title: 'Delete Addon',
+      confirmLabel: 'Delete',
+      danger: true
+    });
+    if (ok) {
       await window.mcServerAPI.deleteAddon(server.id, item.fileName);
       loadInstalledAddons();
     }
   };
 
-  // Robust Modrinth Search Query
-  const handleSearch = async (overrideType?: ContentTypeFilter, overrideSort?: SortFilter) => {
+  // Robust Modrinth / CurseForge Search Query
+  const handleSearch = async (overrideType?: ContentTypeFilter, overrideSort?: SortFilter, overrideSource?: AddonSource) => {
     setSearching(true);
     setInstallStatusMsg('');
 
     const targetType = overrideType !== undefined ? overrideType : contentType;
     const targetSort = overrideSort !== undefined ? overrideSort : sortBy;
+    const targetSource = overrideSource !== undefined ? overrideSource : addonSource;
+    const cleanVer = extractCleanMcVersion(server?.mcVersion);
+
+    if (targetSource === 'curseforge') {
+      const key = cfApiKey.trim();
+      if (!key) {
+        setSearchResults([]);
+        setSearching(false);
+        setInstallStatusMsg('Enter your CurseForge API Key below (or in App Settings) to search and install CurseForge mods.');
+        return;
+      }
+      try {
+        const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+        const params: any = {
+          gameId: 432,
+          searchFilter: searchQuery.trim() || undefined,
+          sortField: targetSort === 'updated' ? 3 : 2,
+          sortOrder: 'desc',
+          pageSize: 24
+        };
+        if (cleanVer) params.gameVersion = cleanVer;
+        if (server?.engine && loaderMap[server.engine]) params.modLoaderType = loaderMap[server.engine];
+
+        const cfRes = await axios.get('https://api.curseforge.com/v1/mods/search', {
+          params,
+          headers: { 'x-api-key': key, 'Accept': 'application/json' }
+        });
+
+        const hits: ModrinthHit[] = (cfRes.data?.data || []).map((m: any) => ({
+          project_id: `cf:${m.id}`,
+          slug: m.slug || String(m.id),
+          title: m.name,
+          description: m.summary || '',
+          icon_url: m.logo?.thumbnailUrl || '',
+          downloads: m.downloadCount || 0,
+          follows: m.thumbsUpCount || 0,
+          author: m.authors?.[0]?.name || 'Author',
+          project_type: 'mod',
+          categories: (m.categories || []).map((c: any) => c.name),
+          versions: cleanVer ? [cleanVer] : [],
+          latest_version: m.latestFiles?.[0]?.downloadUrl || '',
+          date_modified: m.dateModified || ''
+        }));
+        setSearchResults(hits);
+      } catch (err: any) {
+        setInstallStatusMsg(`CurseForge API error: ${err.response?.status === 403 ? 'Invalid CurseForge API Key.' : err.message}`);
+      } finally {
+        setSearching(false);
+      }
+      return;
+    }
 
     try {
       const facets: string[][] = [];
@@ -239,30 +307,78 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   // 1-Click Install with Version & Dependency Resolution
   const handleInstallClick = async (project: ModrinthHit) => {
     if (!server) return;
+    if (server.engine === 'vanilla' || server.engine === 'bedrock') {
+      setInstallStatusMsg(`Incompatible: ${server.engine.toUpperCase()} servers do not support Java mods or plugins.`);
+      return;
+    }
+
+    if (project.project_id.startsWith('cf:')) {
+      const dlUrl = project.latest_version;
+      if (!dlUrl) {
+        setInstallStatusMsg(`No direct download URL available from CurseForge for "${project.title}".`);
+        return;
+      }
+      const fileName = dlUrl.split('/').pop() || `${project.slug}.jar`;
+      setResolvingDependency(true);
+      try {
+        await window.mcServerAPI.installAddonFromUrl(server.id, dlUrl, fileName);
+        setInstallStatusMsg(`Installed "${project.title}" from CurseForge.`);
+        loadInstalledAddons();
+      } catch (err: any) {
+        setInstallStatusMsg(`CurseForge install failed: ${err.message}`);
+      } finally {
+        setResolvingDependency(false);
+      }
+      return;
+    }
+
     setResolvingDependency(true);
-    setInstallStatusMsg(`[ANALYZING] Checking version & dependencies for "${project.title}"...`);
+    setInstallStatusMsg(`Checking compatibility & dependencies for "${project.title}"...`);
 
     try {
       const versionsRes = await axios.get(`https://api.modrinth.com/v2/project/${project.project_id}/version`);
       const versions = versionsRes.data;
 
       if (!versions || versions.length === 0) {
-        setInstallStatusMsg(`WARNING: No release versions found for "${project.title}".`);
+        setInstallStatusMsg(`No release versions found for "${project.title}".`);
         setResolvingDependency(false);
         return;
       }
 
-      // Find best version matching server engine and version
-      let targetVersion = versions[0];
+      const cleanVer = extractCleanMcVersion(server.mcVersion);
       const matchingVersion = versions.find((v: any) => {
-        const hasLoader = server.engine === 'vanilla' || v.loaders.includes(server.engine) || (['paper', 'purpur'].includes(server.engine) && v.loaders.includes('spigot'));
-        const hasVersion = v.game_versions.includes(server.mcVersion) || server.mcVersion.toLowerCase().includes('latest');
+        const hasLoader =
+          v.loaders.includes(server.engine) ||
+          (['paper', 'purpur'].includes(server.engine) && (v.loaders.includes('spigot') || v.loaders.includes('bukkit')));
+        const hasVersion = !cleanVer || v.game_versions.includes(cleanVer);
         return hasLoader && hasVersion;
       });
 
-      if (matchingVersion) {
-        targetVersion = matchingVersion;
+      if (!matchingVersion) {
+        const loaderOnly = versions.find((v: any) =>
+          v.loaders.includes(server.engine) ||
+          (['paper', 'purpur'].includes(server.engine) && (v.loaders.includes('spigot') || v.loaders.includes('bukkit')))
+        );
+        if (!loaderOnly) {
+          setInstallStatusMsg(`Incompatible: "${project.title}" does not support ${server.engine.toUpperCase()}.`);
+          setResolvingDependency(false);
+          return;
+        }
+        const proceed = await customConfirm(
+          `"${project.title}" has no exact build for Minecraft ${cleanVer}. Install latest ${server.engine} build (${loaderOnly.game_versions?.[0] || 'unknown'}) anyway?`,
+          { title: 'Compatibility Warning', confirmLabel: 'Install Anyway' }
+        );
+        if (!proceed) {
+          setInstallStatusMsg(`Cancelled installing "${project.title}" due to version mismatch.`);
+          setResolvingDependency(false);
+          return;
+        }
       }
+
+      const targetVersion = matchingVersion || versions.find((v: any) =>
+        v.loaders.includes(server.engine) ||
+        (['paper', 'purpur'].includes(server.engine) && (v.loaders.includes('spigot') || v.loaders.includes('bukkit')))
+      ) || versions[0];
 
       const targetFile = targetVersion.files.find((f: any) => f.primary) || targetVersion.files[0];
 
@@ -370,7 +486,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
     const jarFiles = files.filter(f => f.name.endsWith('.jar'));
 
     if (jarFiles.length === 0) {
-      alert('Only .jar files can be installed as mods/plugins!');
+      notifyError('Only .jar files can be installed as mods/plugins.');
       return;
     }
 
@@ -428,28 +544,66 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   };
 
   return (
-    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '14px', overflowY: 'auto' }}>
-      {/* Top Tabs */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '10px' }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
+    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
+      {/* Top Tabs & Source Switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
-            className={`cli-btn ${activeSubTab === 'browser' ? 'cli-btn-secondary' : 'cli-btn-muted'}`}
-            onClick={() => setActiveSubTab('browser')}
+            className={`cli-btn ${activeSubTab === 'browser' && addonSource === 'modrinth' ? '' : 'cli-btn-muted'}`}
+            onClick={() => {
+              setActiveSubTab('browser');
+              setAddonSource('modrinth');
+              handleSearch(undefined, undefined, 'modrinth');
+            }}
           >
-            <Download size={13} /> [ BROWSE REPO &amp; SEARCH ]
+            <Download size={13} /> Modrinth
+          </button>
+          <button
+            className={`cli-btn ${activeSubTab === 'browser' && addonSource === 'curseforge' ? '' : 'cli-btn-muted'}`}
+            onClick={() => {
+              setActiveSubTab('browser');
+              setAddonSource('curseforge');
+              handleSearch(undefined, undefined, 'curseforge');
+            }}
+          >
+            <Download size={13} /> CurseForge
           </button>
           <button
             className={`cli-btn ${activeSubTab === 'installed' ? '' : 'cli-btn-muted'}`}
             onClick={() => setActiveSubTab('installed')}
           >
-            <Package size={13} /> [ INSTALLED ADDONS ({installedAddons.length}) ]
+            <Package size={13} /> Installed ({installedAddons.length})
           </button>
         </div>
 
         <button className="cli-btn cli-btn-muted" onClick={loadInstalledAddons} title="Refresh directory">
-          <RefreshCw size={12} /> [ REFRESH ]
+          <RefreshCw size={12} /> Refresh
         </button>
       </div>
+
+      {activeSubTab === 'browser' && addonSource === 'curseforge' && !cfApiKey && (
+        <div className="cli-pane" style={{ padding: '12px 14px', flexDirection: 'row', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            type="password"
+            className="cli-input"
+            style={{ flex: 1, minWidth: '240px' }}
+            placeholder="Paste CurseForge API Key to enable CurseForge search..."
+            value={cfApiKey}
+            onChange={(e) => setCfApiKey(e.target.value.trim())}
+          />
+          <button
+            type="button"
+            className="cli-btn"
+            onClick={() => {
+              const prefs = loadAppPreferences();
+              localStorage.setItem('obsiforge_app_prefs', JSON.stringify({ ...prefs, curseForgeApiKey: cfApiKey }));
+              handleSearch(undefined, undefined, 'curseforge');
+            }}
+          >
+            Save &amp; Search
+          </button>
+        </div>
+      )}
 
       {installStatusMsg && (
         <div style={{
@@ -505,21 +659,21 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
               </select>
             </div>
 
-            <button className="cli-btn cli-btn-secondary" onClick={() => handleSearch()} disabled={searching}>
-              <Search size={13} /> [{searching ? 'SEARCHING...' : 'SEARCH'}]
+            <button className="cli-btn" onClick={() => handleSearch()} disabled={searching}>
+              <Search size={13} /> {searching ? 'Searching...' : 'Search'}
             </button>
           </div>
 
           {/* Content Type Filter Chips */}
           <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px' }}>
             {[
-              { id: 'all', label: 'ALL' },
-              { id: 'mod', label: 'MODS' },
-              { id: 'plugin', label: 'PLUGINS' },
-              { id: 'modpack', label: 'MODPACKS' },
-              { id: 'resourcepack', label: 'TEXTURE PACKS' },
-              { id: 'datapack', label: 'DATAPACKS' },
-              { id: 'shader', label: 'SHADERS' }
+              { id: 'all', label: 'All' },
+              { id: 'mod', label: 'Mods' },
+              { id: 'plugin', label: 'Plugins' },
+              { id: 'modpack', label: 'Modpacks' },
+              { id: 'resourcepack', label: 'Resource Packs' },
+              { id: 'datapack', label: 'Datapacks' },
+              { id: 'shader', label: 'Shaders' }
             ].map(tab => (
               <button
                 key={tab.id}
@@ -527,17 +681,10 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                   setContentType(tab.id as ContentTypeFilter);
                   handleSearch(tab.id as ContentTypeFilter);
                 }}
-                style={{
-                  background: contentType === tab.id ? 'var(--primary)' : 'transparent',
-                  color: contentType === tab.id ? '#000' : 'var(--primary)',
-                  border: '1px solid var(--border)',
-                  padding: '3px 10px',
-                  fontSize: '11px',
-                  cursor: 'pointer',
-                  fontWeight: contentType === tab.id ? 800 : 400
-                }}
+                className={`pill-chip ${contentType === tab.id ? 'active' : ''}`}
+                style={contentType === tab.id ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' } : undefined}
               >
-                [{tab.label}]
+                {tab.label}
               </button>
             ))}
           </div>
@@ -617,7 +764,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                       className="cli-btn cli-btn-muted"
                       style={{ fontSize: '10px', padding: '2px 6px' }}
                     >
-                      <ExternalLink size={10} /> [INFO]
+                      <ExternalLink size={10} /> Info
                     </a>
 
                     <button
@@ -626,7 +773,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                       onClick={() => handleInstallClick(proj)}
                       disabled={resolvingDependency}
                     >
-                      <Download size={11} /> [ 1-CLICK INSTALL ]
+                      <Download size={11} /> Install
                     </button>
                   </div>
                 </div>
@@ -647,17 +794,18 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
             style={{
-              border: `2px dashed ${dragOver ? 'var(--primary)' : 'var(--border)'}`,
+              border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 'var(--radius-md)',
               padding: '22px',
               textAlign: 'center',
-              background: dragOver ? 'rgba(51, 255, 0, 0.05)' : '#070c07',
+              background: dragOver ? 'var(--accent-soft)' : 'var(--bg-input)',
               cursor: 'pointer',
-              transition: 'all 0.2s'
+              transition: 'all 150ms ease-out'
             }}
           >
-            <Package size={28} color="var(--primary)" style={{ margin: '0 auto 8px auto', display: 'block' }} />
-            <div style={{ fontWeight: 800, fontSize: '13px', color: 'var(--primary)' }}>
-              [ DRAG &amp; DROP .JAR FILES HERE TO INSTALL ]
+            <Package size={26} color="var(--amethyst)" style={{ margin: '0 auto 8px auto', display: 'block' }} />
+            <div style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}>
+              Drag &amp; Drop .jar files here to install
             </div>
             <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px' }}>
               Files are automatically inspected for missing required dependencies upon upload!
@@ -698,7 +846,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                             style={{ padding: '2px 8px', fontSize: '10px', fontWeight: 800 }}
                             title="Toggle active status"
                           >
-                            <Power size={11} /> {item.enabled ? '[ACTIVE]' : '[INACTIVE]'}
+                            <Power size={11} /> {item.enabled ? 'Active' : 'Disabled'}
                           </button>
                         </td>
                         <td style={{ fontWeight: 700 }}>
@@ -717,7 +865,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                             onClick={() => handleDeleteAddon(item)}
                             title="Delete addon file permanently"
                           >
-                            <Trash2 size={11} /> [DELETE]
+                            <Trash2 size={11} /> Delete
                           </button>
                         </td>
                       </tr>
@@ -775,10 +923,10 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button className="cli-btn cli-btn-muted" onClick={() => setDependencyModal(null)}>
-                  [ CANCEL ]
+                  Cancel
                 </button>
                 <button className="cli-btn cli-btn-secondary" style={{ fontWeight: 800 }} onClick={handleConfirmDependencyInstall}>
-                  [ AUTO-INSTALL ALL DEPENDENCIES ]
+                  Auto-Install Dependencies
                 </button>
               </div>
             </div>
@@ -830,10 +978,10 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button className="cli-btn cli-btn-muted" onClick={() => setDragDepPrompt(null)}>
-                  [ DISMISS ]
+                  Dismiss
                 </button>
                 <button className="cli-btn cli-btn-secondary" style={{ fontWeight: 800 }} onClick={handleAutoInstallMissingDragDeps}>
-                  [ AUTO-FETCH FROM MODRINTH ]
+                  Auto-Fetch from Modrinth
                 </button>
               </div>
             </div>

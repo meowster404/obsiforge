@@ -45,27 +45,23 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      background: 'rgba(0, 0, 0, 0.88)',
+      background: 'rgba(6, 7, 10, 0.82)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 10005,
       padding: '20px'
     }}>
-      <div className="crt-overlay" />
-
       <div className="cli-pane" style={{
         width: '540px',
         maxWidth: '95vw',
-        border: status === 'error' ? '1px solid var(--error)' : status === 'completed' ? '1px solid var(--primary)' : '1px solid var(--cyan)',
-        background: '#07120a',
-        boxShadow: status === 'completed' ? '0 0 25px rgba(51, 255, 0, 0.25)' : '0 0 25px rgba(0, 229, 255, 0.2)'
+        boxShadow: 'var(--shadow-md)'
       }}>
         {/* Header */}
-        <div className="cli-pane-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: status === 'completed' ? 'var(--primary)' : 'var(--cyan)' }}>
-            <Cpu size={14} />
-            <span style={{ fontWeight: 800 }}>OBSIFORGE // ENGINE BINARY DOWNLOAD STREAM</span>
+        <div className="cli-pane-header" style={{ padding: '12px 16px' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: status === 'completed' ? 'var(--primary)' : 'var(--text-primary)' }}>
+            <Cpu size={14} color={status === 'completed' ? 'var(--primary)' : 'var(--amethyst)'} />
+            <span style={{ fontWeight: 700, fontSize: '13px' }}>Engine Binary Download</span>
           </span>
           {(status === 'completed' || status === 'error') && (
             <button className="cli-btn cli-btn-muted" style={{ padding: '1px 6px' }} onClick={onClose}>

@@ -1,7 +1,7 @@
 {
   "name": "obsiforge",
   "private": true,
-  "version": "1.0.3b",
+  "version": "2.0.0b",
   "type": "module",
   "main": "electron/main.cjs",
   "description": "ObsiForge - Cyber-Industrial Terminal CLI Minecraft Server Core with Neon DB & Oracle Cloud Integration",
@@ -12,6 +12,9 @@
     "build": "tsc -b && vite build",
     "package": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac --x64 --arm64",
+    "dist:mac:x64": "npm run build && electron-builder --mac --x64",
+    "dist:mac:arm64": "npm run build && electron-builder --mac --arm64",
     "dist": "npm run build && electron-builder"
   },
   "build": {
@@ -25,7 +28,45 @@
       "electron/**/*",
       "package.json"
     ],
+    "mac": {
+      "category": "public.app-category.games",
+      "icon": "public/obsiforge-icon.png",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "${productName} ${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
     "win": {
+      "icon": "public/obsiforge-icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -43,6 +84,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "ObsiForge",
+      "installerIcon": "public/obsiforge-icon.ico",
+      "uninstallerIcon": "public/obsiforge-icon.ico",
+      "installerHeaderIcon": "public/obsiforge-icon.ico",
       "include": "electron/installer.nsh"
     }
   },

@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const { spawn, execSync, spawnSync } = require('child_process');
 const os = require('os');
+const net = require('net');
+const dgram = require('dgram');
+const crypto = require('crypto');
 const axios = require('axios');
 const AdmZip = require('adm-zip');
 const pidusage = require('pidusage');
@@ -24,7 +27,11 @@ if (!fs.existsSync(CONFIG_FILE)) {
 // Active Server Sessions
 // serverId -> { process, logs: [], status: 'stopped' | 'starting' | 'running' | 'stopping', statsTimer, watchdogRetries: 0 }
 const activeSessions = new Map();
+const autoBackupTimers = new Map();
 let playitProcess = null;
+let aternosWakeServer = null;
+let aternosWakeConfig = null;
+let lastAternosWakeAt = 0;
 
 // =========================================================================
 // SECURITY & INPUT SANITIZATION HELPERS
@@ -144,7 +151,9 @@ function scanJavaRuntimes() {
 }
 
 function createWindow() {
-  Menu.setApplicationMenu(null);
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+  }
 
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -152,8 +161,8 @@ function createWindow() {
     minWidth: 1080,
     minHeight: 700,
     backgroundColor: '#0a0a0a',
-    title: 'OBSIFORGE',
-    icon: path.join(__dirname, '../public/logo.png'),
+    title: 'ObsiForge',
+    icon: path.join(__dirname, '../public/obsiforge-icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -283,11 +292,16 @@ ipcMain.handle('system:download-and-install-update', async (_e, downloadUrl) => 
       });
     }
 
-    const child = spawn(targetPath, [], {
-      detached: true,
-      stdio: 'ignore'
-    });
-    child.unref();
+    if (os.platform() === 'win32') {
+      // Silent in-place update so user never has to click through an .exe wizard
+      const child = spawn(targetPath, ['/S'], {
+        detached: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+    } else {
+      await shell.openPath(targetPath);
+    }
 
     setTimeout(() => {
       app.isQuitting = true;
@@ -436,6 +450,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     `server-port=${serverData.port || 25565}`,
     `level-seed=${chosenSeed}`,
     `gamemode=${serverData.gamemode || 'survival'}`,
+    `hardcore=${serverData.hardcore ? 'true' : 'false'}`,
     `difficulty=${serverData.difficulty || 'normal'}`,
     `max-players=${serverData.maxPlayers || 20}`,
     `online-mode=${serverData.onlineMode !== undefined ? serverData.onlineMode : true}`,
@@ -474,6 +489,10 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     jarFile: jarName,
     tunnelAddress: assignedTunnel,
     onlineMode: serverData.onlineMode !== undefined ? serverData.onlineMode : true,
+    gamemode: serverData.gamemode || 'survival',
+    hardcore: Boolean(serverData.hardcore),
+    hostService: serverData.hostService || 'local',
+    hostRegion: serverData.hostRegion || '',
     autoRestart: serverData.autoRestart || false,
     useAikarFlags: serverData.useAikarFlags !== undefined ? serverData.useAikarFlags : true,
     created: Date.now()
@@ -554,6 +573,18 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
         const detailRes = await axios.get(versionObj.url);
         downloadUrl = detailRes.data.downloads?.server?.url;
       }
+    } else if (engine === 'bedrock') {
+      const bdsVer = resolvedVersion && !resolvedVersion.toLowerCase().includes('latest') ? resolvedVersion : '1.21.51.02';
+      downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
+      const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
+      mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.0.0b' } });
+      fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
+      const zip = new AdmZip(bdsZipPath);
+      zip.extractAllTo(serverDir, true);
+      try { fs.unlinkSync(bdsZipPath); } catch {}
+      mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', percent: 100 });
+      return;
     }
 
     if (!downloadUrl) {
@@ -641,6 +672,7 @@ ipcMain.handle('servers:update', async (_e, serverId, data) => {
   if (idx !== -1) {
     cfg.servers[idx] = { ...cfg.servers[idx], ...data };
     saveServersConfig(cfg);
+    scheduleAutoBackup(cfg.servers[idx]);
     return cfg.servers[idx];
   }
   return null;
@@ -737,18 +769,39 @@ async function startServerProcess(serverId) {
   }
 
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-  const safeJarName = path.basename(server.jarFile || 'server.jar');
+  const isBedrock = server.engine === 'bedrock';
+  const safeJarName = isBedrock ? 'bedrock_server.exe' : path.basename(server.jarFile || 'server.jar');
   const jarPath = resolveSafePath(serverDir, safeJarName);
 
   if (!fs.existsSync(jarPath)) {
-    return { success: false, message: `Server JAR "${safeJarName}" not found. Please wait for download or place jar file.` };
+    return { success: false, message: `Server executable "${safeJarName}" not found. Please wait for download or place binary.` };
   }
 
   // Ensure EULA is accepted
-  fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
+  if (!isBedrock) {
+    fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
+  }
 
-  const jvmArgs = buildJvmArgs(server);
-  const javaExec = server.javaPath || 'java';
+  const jvmArgs = isBedrock ? [] : buildJvmArgs(server);
+  let javaExec = isBedrock ? jarPath : (server.javaPath || 'java');
+
+  // Auto-fallback to app-managed portable Java runtime if 'java' is not on system PATH
+  if (!isBedrock && javaExec === 'java') {
+    const runtimesBase = path.join(DATA_DIR, 'runtimes');
+    if (fs.existsSync(runtimesBase)) {
+      const targetBin = os.platform() === 'win32' ? 'java.exe' : 'java';
+      const findPortable = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isFile() && entry.name.toLowerCase() === targetBin && path.basename(dir).toLowerCase() === 'bin') return full;
+          if (entry.isDirectory()) { const r = findPortable(full); if (r) return r; }
+        }
+        return null;
+      };
+      const found = findPortable(runtimesBase);
+      if (found) javaExec = found;
+    }
+  }
 
   const session = {
     status: 'starting',
@@ -777,7 +830,7 @@ async function startServerProcess(serverId) {
       const lines = text.split(/\r?\n/).filter(Boolean);
       lines.forEach(line => {
         sendLog(safeId, line);
-        if (line.includes('Done (') && line.includes(')! For help, type "help"')) {
+        if ((line.includes('Done (') && line.includes(')! For help, type "help"')) || line.includes('Server started.')) {
           session.status = 'running';
           notifyStatus(safeId, 'running');
         }
@@ -1536,4 +1589,560 @@ ipcMain.handle('tunnel:stop-playit', async () => {
     } catch {}
   }
   return { success: true };
+});
+
+// =========================================================================
+// ATERNOS WAKE-ON-JOIN TCP PROXY
+// =========================================================================
+function sendAternosWakeLog(msg) {
+  const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  mainWindow?.webContents.send('aternos:wake-log', line);
+}
+
+function writeVarInt(value) {
+  const bytes = [];
+  let v = value >>> 0;
+  while (true) {
+    if ((v & ~0x7f) === 0) {
+      bytes.push(v);
+      break;
+    }
+    bytes.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  return Buffer.from(bytes);
+}
+
+function buildMcDisconnectPacket(reasonText) {
+  const json = JSON.stringify({ text: reasonText });
+  const strBuf = Buffer.from(json, 'utf8');
+  const payload = Buffer.concat([writeVarInt(0x00), writeVarInt(strBuf.length), strBuf]);
+  return Buffer.concat([writeVarInt(payload.length), payload]);
+}
+
+ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
+  const listenPort = Number(config?.listenPort) || 25565;
+  const aternosHost = String(config?.aternosHost || '').trim();
+  const aternosPort = Number(config?.aternosPort) || 25565;
+  const aternosUrl = String(config?.aternosUrl || 'https://aternos.org/server/').trim();
+  const wakeWebhookUrl = String(config?.wakeWebhookUrl || '').trim();
+
+  if (!aternosHost) {
+    return { success: false, message: 'Aternos server host is required (e.g. myworld.aternos.me).' };
+  }
+
+  if (aternosWakeServer) {
+    try { aternosWakeServer.close(); } catch {}
+    aternosWakeServer = null;
+  }
+
+  aternosWakeConfig = { listenPort, aternosHost, aternosPort, aternosUrl, wakeWebhookUrl };
+
+  return await new Promise((resolve) => {
+    const server = net.createServer((clientSocket) => {
+      const remoteAddr = clientSocket.remoteAddress || 'player';
+      let settled = false;
+
+      const upstream = net.createConnection({ host: aternosHost, port: aternosPort, timeout: 2200 }, () => {
+        if (settled) return;
+        settled = true;
+        sendAternosWakeLog(`Player (${remoteAddr}) connected -> Aternos instance ${aternosHost}:${aternosPort} is ONLINE, forwarding.`);
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+
+      const handleOffline = async () => {
+        if (settled) return;
+        settled = true;
+        try { upstream.destroy(); } catch {}
+
+        const now = Date.now();
+        if (now - lastAternosWakeAt > 45000) {
+          lastAternosWakeAt = now;
+          sendAternosWakeLog(`Join attempt from ${remoteAddr} while Aternos is offline -> triggering auto-wake!`);
+          if (wakeWebhookUrl && /^https?:\/\//i.test(wakeWebhookUrl)) {
+            axios.post(wakeWebhookUrl, {
+              event: 'aternos_wake',
+              aternosHost,
+              aternosPort,
+              triggeredBy: remoteAddr,
+              timestamp: new Date().toISOString()
+            }, { timeout: 5000 }).then(() => {
+              sendAternosWakeLog(`Wake webhook notified (${wakeWebhookUrl}).`);
+            }).catch((err) => {
+              sendAternosWakeLog(`Wake webhook error: ${err.message}`);
+            });
+          } else if (/^https?:\/\//i.test(aternosUrl)) {
+            shell.openExternal(aternosUrl).catch(() => {});
+            sendAternosWakeLog(`Opened Aternos control panel (${aternosUrl}) to boot instance.`);
+          }
+        } else {
+          sendAternosWakeLog(`Join attempt from ${remoteAddr} -> Aternos wake already triggered recently, waiting for boot...`);
+        }
+
+        try {
+          clientSocket.write(buildMcDisconnectPacket('ObsiForge // Waking Aternos world... Please rejoin in ~30 seconds!'));
+        } catch {}
+        setTimeout(() => {
+          try { clientSocket.end(); } catch {}
+        }, 150);
+      };
+
+      upstream.on('timeout', handleOffline);
+      upstream.on('error', handleOffline);
+      clientSocket.on('error', () => {
+        try { upstream.destroy(); } catch {}
+      });
+    });
+
+    server.on('error', (err) => {
+      aternosWakeServer = null;
+      sendAternosWakeLog(`Proxy error on port ${listenPort}: ${err.message}`);
+      resolve({ success: false, message: err.message });
+    });
+
+    server.listen(listenPort, '0.0.0.0', () => {
+      aternosWakeServer = server;
+      sendAternosWakeLog(`Aternos Wake-on-Join Proxy listening on :${listenPort} -> ${aternosHost}:${aternosPort}`);
+      resolve({ success: true });
+    });
+  });
+});
+
+ipcMain.handle('aternos:stop-wake-proxy', async () => {
+  if (aternosWakeServer) {
+    try { aternosWakeServer.close(); } catch {}
+    aternosWakeServer = null;
+    sendAternosWakeLog('Aternos Wake-on-Join Proxy stopped.');
+  }
+  return { success: true };
+});
+
+ipcMain.handle('aternos:get-wake-status', async () => {
+  return {
+    running: Boolean(aternosWakeServer),
+    ...(aternosWakeConfig || {})
+  };
+});
+
+// =========================================================================
+// AUTOMATED BACKGROUND BACKUP SCHEDULER
+// =========================================================================
+function createBackupArchiveSync(serverId, name) {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const backupDir = resolveSafePath(serverDir, 'backups');
+  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const safeName = (name || 'auto').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const zipPath = resolveSafePath(backupDir, `backup_${safeName}_${timestamp}.zip`);
+
+  const zip = new AdmZip();
+  ['world', 'world_nether', 'world_the_end'].forEach(wf => {
+    const full = resolveSafePath(serverDir, wf);
+    if (fs.existsSync(full)) zip.addLocalFolder(full, wf);
+  });
+  ['server.properties', 'ops.json', 'whitelist.json'].forEach(f => {
+    const full = resolveSafePath(serverDir, f);
+    if (fs.existsSync(full)) zip.addLocalFile(full);
+  });
+  zip.writeZip(zipPath);
+  return path.basename(zipPath);
+}
+
+function scheduleAutoBackup(server) {
+  if (!server?.id) return;
+  const existing = autoBackupTimers.get(server.id);
+  if (existing) {
+    clearInterval(existing);
+    autoBackupTimers.delete(server.id);
+  }
+  const intervalMap = {
+    '2h': 2 * 60 * 60 * 1000,
+    '6h': 6 * 60 * 60 * 1000,
+    '24h': 24 * 60 * 60 * 1000
+  };
+  const ms = intervalMap[server.autoBackupInterval];
+  if (!ms) return;
+
+  const timer = setInterval(() => {
+    try {
+      const fileName = createBackupArchiveSync(server.id, 'scheduled');
+      sendLog(server.id, `[AUTO-BACKUP] Scheduled snapshot created: ${fileName}`);
+    } catch (err) {
+      sendLog(server.id, `[AUTO-BACKUP ERROR] ${err.message}`);
+    }
+  }, ms);
+  autoBackupTimers.set(server.id, timer);
+}
+
+// Initialize backup schedules on boot
+try {
+  const bootCfg = loadServersConfig();
+  (bootCfg.servers || []).forEach(scheduleAutoBackup);
+} catch {}
+
+// =========================================================================
+// JAVA RUNTIME MANAGEMENT (PORTABLE ADOPTIUM TEMURIN + WINGET)
+// =========================================================================
+ipcMain.handle('java:install-portable', async (_e, majorVersion = 21) => {
+  const ver = [8, 11, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
+  const runtimesDir = path.join(DATA_DIR, 'runtimes', `java-${ver}`);
+  fs.mkdirSync(runtimesDir, { recursive: true });
+
+  const arch = os.arch() === 'arm64' ? 'aarch64' : 'x64';
+  const platform = os.platform() === 'win32' ? 'windows' : (os.platform() === 'darwin' ? 'mac' : 'linux');
+  const ext = platform === 'windows' ? 'zip' : 'tar.gz';
+  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${ver}/ga/${platform}/${arch}/jdk/hotspot/normal/eclipse`;
+
+  try {
+    const zipPath = path.join(runtimesDir, `temurin-${ver}.${ext}`);
+    const res = await axios.get(apiUrl, { responseType: 'arraybuffer', maxRedirects: 5, timeout: 120000 });
+    fs.writeFileSync(zipPath, Buffer.from(res.data));
+
+    if (ext === 'zip') {
+      const zip = new AdmZip(zipPath);
+      zip.extractAllTo(runtimesDir, true);
+      try { fs.unlinkSync(zipPath); } catch {}
+    } else {
+      spawnSync('tar', ['-xzf', zipPath, '-C', runtimesDir], { stdio: 'ignore' });
+      try { fs.unlinkSync(zipPath); } catch {}
+    }
+
+    // Locate bin/java.exe or bin/java inside extracted folder
+    const findJavaBin = (dir) => {
+      const target = os.platform() === 'win32' ? 'java.exe' : 'java';
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.toLowerCase() === target && path.basename(dir).toLowerCase() === 'bin') {
+          return full;
+        }
+        if (entry.isDirectory()) {
+          const found = findJavaBin(full);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const javaPath = findJavaBin(runtimesDir);
+    if (!javaPath) {
+      return { success: false, message: 'Portable JDK downloaded, but java executable could not be located.' };
+    }
+    return { success: true, javaPath, message: `Portable Adoptium Java ${ver} installed at ${javaPath}` };
+  } catch (err) {
+    return { success: false, message: `Failed installing portable Java ${ver}: ${err.message}` };
+  }
+});
+
+ipcMain.handle('java:install-winget', async () => {
+  if (os.platform() === 'darwin') {
+    return await new Promise((resolve) => {
+      const child = spawn('brew', ['install', '--cask', 'temurin@21'], { stdio: 'ignore' });
+      child.on('error', () => resolve({ success: false, message: 'Homebrew not found. Use Portable Java 21 above instead.' }));
+      child.on('close', (code) => {
+        if (code === 0) resolve({ success: true, message: 'System-wide Temurin Java 21 installed via Homebrew.' });
+        else resolve({ success: false, message: `brew exited with code ${code}` });
+      });
+    });
+  }
+  if (os.platform() !== 'win32') {
+    return { success: false, message: 'winget is only supported on Windows.' };
+  }
+  return await new Promise((resolve) => {
+    const child = spawn('winget', ['install', '--id', 'EclipseAdoptium.Temurin.21.jdk', '-e', '--accept-source-agreements', '--accept-package-agreements'], { stdio: 'ignore' });
+    child.on('error', (err) => resolve({ success: false, message: err.message }));
+    child.on('close', (code) => {
+      if (code === 0) resolve({ success: true, message: 'System-wide Temurin Java 21 installed via winget.' });
+      else resolve({ success: false, message: `winget exited with code ${code}` });
+    });
+  });
+});
+
+// =========================================================================
+// BEDROCK CROSSPLAY (GEYSERMC + FLOODGATE INSTALLER)
+// =========================================================================
+ipcMain.handle('server:install-crossplay', async (_e, serverId) => {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const pluginsDir = resolveSafePath(serverDir, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+
+  const downloads = [
+    { name: 'Geyser-Spigot.jar', url: 'https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot' },
+    { name: 'floodgate-spigot.jar', url: 'https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot' }
+  ];
+
+  try {
+    for (const item of downloads) {
+      const res = await axios.get(item.url, { responseType: 'arraybuffer', maxRedirects: 5, timeout: 60000 });
+      fs.writeFileSync(resolveSafePath(pluginsDir, item.name), Buffer.from(res.data));
+    }
+    return { success: true, message: 'GeyserMC + Floodgate installed in plugins/. Bedrock players can join on UDP 19132.' };
+  } catch (err) {
+    return { success: false, message: `Crossplay install failed: ${err.message}` };
+  }
+});
+
+// =========================================================================
+// WORLD SAVE IMPORTER & EXPORTER
+// =========================================================================
+ipcMain.handle('world:list-local-saves', async () => {
+  const savesDir = os.platform() === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'minecraft', 'saves')
+    : path.join(process.env.APPDATA || os.homedir(), '.minecraft', 'saves');
+  if (!fs.existsSync(savesDir)) return [];
+  const entries = fs.readdirSync(savesDir, { withFileTypes: true });
+  return entries
+    .filter(e => e.isDirectory())
+    .map(e => {
+      const full = path.join(savesDir, e.name);
+      const stat = fs.statSync(full);
+      return { name: e.name, path: full, modified: stat.mtimeMs };
+    })
+    .sort((a, b) => b.modified - a.modified);
+});
+
+ipcMain.handle('world:import-save', async (_e, serverId, sourcePath) => {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const worldDir = resolveSafePath(serverDir, 'world');
+
+  if (!sourcePath || !fs.existsSync(sourcePath)) {
+    return { success: false, message: 'Source world path does not exist.' };
+  }
+
+  try {
+    if (fs.existsSync(worldDir)) {
+      fs.rmSync(worldDir, { recursive: true, force: true });
+    }
+    if (sourcePath.toLowerCase().endsWith('.zip')) {
+      fs.mkdirSync(worldDir, { recursive: true });
+      const zip = new AdmZip(sourcePath);
+      zip.extractAllTo(worldDir, true);
+    } else {
+      fs.cpSync(sourcePath, worldDir, { recursive: true });
+    }
+    return { success: true, message: `Imported world into ${worldDir}` };
+  } catch (err) {
+    return { success: false, message: `World import failed: ${err.message}` };
+  }
+});
+
+ipcMain.handle('world:export-save', async (_e, serverId) => {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const worldDir = resolveSafePath(serverDir, 'world');
+  if (!fs.existsSync(worldDir)) {
+    return { success: false, message: 'World folder does not exist yet.' };
+  }
+  const exportsDir = path.join(DATA_DIR, 'exports');
+  fs.mkdirSync(exportsDir, { recursive: true });
+  const outPath = path.join(exportsDir, `${safeId}_world_${Date.now()}.zip`);
+  const zip = new AdmZip();
+  zip.addLocalFolder(worldDir, 'world');
+  zip.writeZip(outPath);
+  shell.showItemInFolder(outPath);
+  return { success: true, filePath: outPath };
+});
+
+// =========================================================================
+// DIRECT ORACLE CLOUD (OCI) INSTANCE LAUNCH VIA REST API
+// =========================================================================
+ipcMain.handle('oci:launch-instance', async (_e, cfg) => {
+  if (!cfg?.tenancyOcid || !cfg?.userOcid || !cfg?.compartmentOcid || !cfg?.fingerprint || !cfg?.privateKeyPem || !cfg?.region) {
+    return { success: false, message: 'Missing required OCI credentials (Tenancy, User, Compartment, Fingerprint, Region, or Private Key PEM).' };
+  }
+  if (!cfg?.subnetId || !cfg?.imageId) {
+    return { success: false, message: 'Subnet OCID and Image OCID are required to launch an OCI Compute instance.' };
+  }
+
+  try {
+    const host = `iaas.${cfg.region}.oraclecloud.com`;
+    const apiPath = '/20160918/instances';
+    const bodyObj = {
+      compartmentId: cfg.compartmentOcid,
+      availabilityDomain: 'AD-1',
+      displayName: cfg.displayName || 'obsiforge-mc-node',
+      shape: cfg.shape || 'VM.Standard.A1.Flex',
+      shapeConfig: { ocpus: cfg.ocpus || 4, memoryInGBs: cfg.memoryInGBs || 24 },
+      sourceDetails: { sourceType: 'image', imageId: cfg.imageId },
+      createVnicDetails: { subnetId: cfg.subnetId, assignPublicIp: true }
+    };
+    const bodyStr = JSON.stringify(bodyObj);
+    const dateHeader = new Date().toUTCString();
+    const contentSha256 = crypto.createHash('sha256').update(bodyStr).digest('base64');
+    const contentLength = Buffer.byteLength(bodyStr).toString();
+
+    const signingString = [
+      `date: ${dateHeader}`,
+      `(request-target): post ${apiPath}`,
+      `host: ${host}`,
+      `content-length: ${contentLength}`,
+      `content-type: application/json`,
+      `x-content-sha256: ${contentSha256}`
+    ].join('\n');
+
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(signingString);
+    const signature = signer.sign(cfg.privateKeyPem, 'base64');
+    const keyId = `${cfg.tenancyOcid}/${cfg.userOcid}/${cfg.fingerprint}`;
+    const authHeader = `Signature version="1",keyId="${keyId}",algorithm="rsa-sha256",headers="date (request-target) host content-length content-type x-content-sha256",signature="${signature}"`;
+
+    const res = await axios.post(`https://${host}${apiPath}`, bodyStr, {
+      headers: {
+        'date': dateHeader,
+        'host': host,
+        'content-type': 'application/json',
+        'content-length': contentLength,
+        'x-content-sha256': contentSha256,
+        'authorization': authHeader
+      },
+      timeout: 20000
+    });
+    return { success: true, instanceId: res.data?.id, message: `OCI Instance launched: ${res.data?.id}` };
+  } catch (err) {
+    return { success: false, message: `OCI API error: ${err.response?.data?.message || err.message}` };
+  }
+});
+
+// =========================================================================
+// UPNP AUTOMATIC PORT FORWARDING (SSDP + IGD SOAP)
+// =========================================================================
+ipcMain.handle('network:upnp-forward', async (_e, port = 25565) => {
+  const targetPort = Number(port) || 25565;
+  const localIp = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal)?.address;
+  if (!localIp) return { success: false, message: 'Could not determine local LAN IPv4 address.' };
+
+  return await new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    const msg = Buffer.from([
+      'M-SEARCH * HTTP/1.1',
+      'HOST: 239.255.255.250:1900',
+      'MAN: "ssdp:discover"',
+      'MX: 2',
+      'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1',
+      '', ''
+    ].join('\r\n'));
+
+    let resolved = false;
+    const timer = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        try { socket.close(); } catch {}
+        resolve({ success: false, message: 'No UPnP Internet Gateway Device (router) responded on LAN.' });
+      }
+    }, 3500);
+
+    socket.on('message', async (buf) => {
+      if (resolved) return;
+      const text = buf.toString();
+      const locMatch = text.match(/LOCATION:\s*(.+)\r\n/i);
+      if (!locMatch) return;
+      resolved = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch {}
+
+      try {
+        const descUrl = locMatch[1].trim();
+        const descRes = await axios.get(descUrl, { timeout: 3000 });
+        const ctrlMatch = String(descRes.data).match(/<serviceType>urn:schemas-upnp-org:service:WANIPConnection:1<\/serviceType>[\s\S]*?<controlURL>([^<]+)<\/controlURL>/i);
+        if (!ctrlMatch) {
+          resolve({ success: false, message: 'Router found, but WANIPConnection controlURL not exposed.' });
+          return;
+        }
+        const base = new URL(descUrl);
+        const controlUrl = new URL(ctrlMatch[1].trim(), base.origin).toString();
+        for (const proto of ['TCP', 'UDP']) {
+          const soap = `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:AddPortMapping xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"><NewRemoteHost></NewRemoteHost><NewExternalPort>${targetPort}</NewExternalPort><NewProtocol>${proto}</NewProtocol><NewInternalPort>${targetPort}</NewInternalPort><NewInternalClient>${localIp}</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>ObsiForge</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration></u:AddPortMapping></s:Body></s:Envelope>`;
+          await axios.post(controlUrl, soap, {
+            headers: { 'Content-Type': 'text/xml; charset="utf-8"', 'SOAPAction': '"urn:schemas-upnp-org:service:WANIPConnection:1#AddPortMapping"' },
+            timeout: 3000
+          });
+        }
+        resolve({ success: true, message: `UPnP forwarded TCP/UDP port ${targetPort} to ${localIp}.` });
+      } catch (err) {
+        resolve({ success: false, message: `UPnP mapping failed: ${err.message}` });
+      }
+    });
+
+    socket.send(msg, 0, msg.length, 1900, '239.255.255.250');
+  });
+});
+
+// =========================================================================
+// DISCORD RICH PRESENCE (LOCAL IPC NAMED PIPE)
+// =========================================================================
+ipcMain.handle('discord:update-rpc', async (_e, payload) => {
+  const ipcPath = os.platform() === 'win32'
+    ? '\\\\?\\pipe\\discord-ipc-0'
+    : path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'discord-ipc-0');
+  return await new Promise((resolve) => {
+    const client = net.connect(ipcPath, () => {
+      const sendFrame = (op, data) => {
+        const json = Buffer.from(JSON.stringify(data), 'utf8');
+        const header = Buffer.alloc(8);
+        header.writeInt32LE(op, 0);
+        header.writeInt32LE(json.length, 4);
+        client.write(Buffer.concat([header, json]));
+      };
+      sendFrame(0, { v: 1, client_id: '1300000000000000000' });
+      if (payload?.active) {
+        sendFrame(1, {
+          cmd: 'SET_ACTIVITY',
+          args: {
+            pid: process.pid,
+            activity: {
+              details: payload.details || 'ObsiForge v2.0.0b',
+              state: payload.state || 'Managing Minecraft Server'
+            }
+          },
+          nonce: String(Date.now())
+        });
+      }
+      setTimeout(() => { try { client.end(); } catch {} resolve({ success: true }); }, 200);
+    });
+    client.on('error', () => resolve({ success: false, message: 'Discord desktop client not running.' }));
+  });
+});
+
+// =========================================================================
+// GOOGLE DRIVE WORLD BACKUP
+// =========================================================================
+ipcMain.handle('backup:to-google-drive', async (_e, serverId, drivePath, webhookUrl) => {
+  try {
+    const fileName = createBackupArchiveSync(serverId, 'gdrive');
+    const safeId = sanitizeId(serverId);
+    const srcZip = resolveSafePath(SERVERS_DIR, safeId, 'backups', fileName);
+
+    const trimmedPath = String(drivePath || '').trim();
+    const trimmedHook = String(webhookUrl || '').trim();
+
+    if (trimmedPath) {
+      fs.mkdirSync(trimmedPath, { recursive: true });
+      const destZip = path.join(trimmedPath, fileName);
+      fs.copyFileSync(srcZip, destZip);
+      return { success: true, fileName, message: `Backed up ${fileName} to Google Drive folder (${destZip}).` };
+    }
+
+    if (trimmedHook && /^https?:\/\//i.test(trimmedHook)) {
+      const zipBase64 = fs.readFileSync(srcZip).toString('base64');
+      await axios.post(trimmedHook, {
+        fileName,
+        serverId: safeId,
+        mimeType: 'application/zip',
+        dataBase64: zipBase64
+      }, { timeout: 60000 });
+      return { success: true, fileName, message: `Uploaded ${fileName} to Google Drive webhook.` };
+    }
+
+    return {
+      success: false,
+      message: 'Configure your Google Drive sync folder path or Apps Script webhook in App Settings or below.'
+    };
+  } catch (err) {
+    return { success: false, message: `Google Drive backup failed: ${err.message}` };
+  }
 });

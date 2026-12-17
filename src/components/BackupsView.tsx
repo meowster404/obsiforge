@@ -1,18 +1,30 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConfig, BackupItem } from '../types/electron';
-import { Archive, Plus, RotateCcw, Trash2, RefreshCw } from 'lucide-react';
+import { Archive, Plus, RotateCcw, Trash2, RefreshCw, Upload, Download } from 'lucide-react';
+import { customConfirm } from '../utils/dialog';
+import { notifyError } from '../utils/toast';
 
 interface BackupsViewProps {
   server: ServerConfig | null;
+  googleDrivePath?: string;
+  googleDriveWebhook?: string;
 }
 
-export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
+export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePath = '', googleDriveWebhook = '' }) => {
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [snapshotName, setSnapshotName] = useState('');
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [backingUpDrive, setBackingUpDrive] = useState(false);
+  const [driveFolder, setDriveFolder] = useState(googleDrivePath);
   const [statusMsg, setStatusMsg] = useState('');
-  const [autoSchedule, setAutoSchedule] = useState<'off' | '2h' | '6h' | '24h'>('off');
+  const [autoSchedule, setAutoSchedule] = useState<'off' | '2h' | '6h' | '24h'>(server?.autoBackupInterval || 'off');
+  const [localSaves, setLocalSaves] = useState<Array<{ name: string; path: string; modified: number }>>([]);
+  const [customWorldPath, setCustomWorldPath] = useState('');
+
+  useEffect(() => {
+    window.mcServerAPI?.listLocalMinecraftSaves?.().then(setLocalSaves).catch(() => {});
+  }, [server]);
 
   const refreshBackups = useCallback(async () => {
     if (!server) return;
@@ -58,10 +70,15 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
   const handleRestoreBackup = async (fileName: string) => {
     if (!server) return;
     if (server.status === 'running') {
-      alert('CANNOT RESTORE WHILE SERVER IS RUNNING. Please stop the server first.');
+      notifyError('Cannot restore while server is running. Stop the server first.');
       return;
     }
-    if (!confirm(`CRITICAL WARNING: Restoring "${fileName}" will overwrite current world data. Proceed?`)) {
+    const ok = await customConfirm(`Restoring "${fileName}" will overwrite current world data. Proceed?`, {
+      title: 'Restore World Snapshot',
+      confirmLabel: 'Restore',
+      danger: true
+    });
+    if (!ok) {
       return;
     }
 
@@ -79,14 +96,19 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
 
   const handleDeleteBackup = async (fileName: string) => {
     if (!server) return;
-    if (confirm(`CONFIRM: Delete backup archive "${fileName}"?`)) {
+    const ok = await customConfirm(`Delete backup archive "${fileName}"?`, {
+      title: 'Delete Backup',
+      confirmLabel: 'Delete',
+      danger: true
+    });
+    if (ok) {
       await window.mcServerAPI.deleteBackup(server.id, fileName);
       refreshBackups();
     }
   };
 
   return (
-    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '14px', overflowY: 'auto' }}>
+    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
       {/* Top Banner & Trigger */}
       <div className="cli-pane" style={{ padding: '14px' }}>
         <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
@@ -108,11 +130,10 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
 
           <button
             className="cli-btn"
-            style={{ fontWeight: 800 }}
             onClick={handleCreateSnapshot}
             disabled={creating}
           >
-            <Plus size={13} /> [{creating ? 'COMPRESSING...' : 'CREATE SNAPSHOT NOW'}]
+            <Plus size={13} /> {creating ? 'Compressing...' : 'Create Snapshot'}
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
@@ -120,7 +141,14 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
             <select
               className="cli-select"
               value={autoSchedule}
-              onChange={(e) => setAutoSchedule(e.target.value as any)}
+              onChange={async (e) => {
+                const next = e.target.value as 'off' | '2h' | '6h' | '24h';
+                setAutoSchedule(next);
+                if (server) {
+                  await window.mcServerAPI.updateServer(server.id, { autoBackupInterval: next });
+                  setStatusMsg(`[SCHEDULE] Automated background backups set to: ${next.toUpperCase()}`);
+                }
+              }}
             >
               <option value="off">DISABLED</option>
               <option value="2h">EVERY 2 HOURS</option>
@@ -150,7 +178,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <span className="text-muted">TOTAL: {backups.length}</span>
             <button className="cli-btn cli-btn-muted" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={refreshBackups}>
-              <RefreshCw size={10} /> [ REFRESH ]
+              <RefreshCw size={10} /> Refresh
             </button>
           </div>
         </div>
@@ -169,7 +197,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
               {backups.length === 0 ? (
                 <tr>
                   <td colSpan={4} style={{ textAlign: 'center', padding: '30px', color: 'var(--muted-text)' }}>
-                    NO WORLD SNAPSHOTS FOUND. CLICK [CREATE SNAPSHOT NOW] TO ARCHIVE YOUR MINECRAFT WORLD.
+                    No world snapshots found. Click Create Snapshot above to archive your world.
                   </td>
                 </tr>
               ) : (
@@ -186,7 +214,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
                         disabled={restoring}
                         title="Restore this snapshot over current world"
                       >
-                        <RotateCcw size={11} /> [ RESTORE ]
+                        <RotateCcw size={11} /> Restore
                       </button>
                       <button
                         className="cli-btn cli-btn-danger"
@@ -194,7 +222,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
                         onClick={() => handleDeleteBackup(b.fileName)}
                         title="Delete archive file"
                       >
-                        <Trash2 size={11} /> [ DELETE ]
+                        <Trash2 size={11} /> Delete
                       </button>
                     </td>
                   </tr>
@@ -202,6 +230,115 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server }) => {
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* World Save Importer & Exporter */}
+      <div className="cli-pane">
+        <div className="cli-pane-header">
+          <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Upload size={14} color="var(--cyan)" /> WORLD SAVE IMPORTER &amp; EXPORTER
+          </span>
+          <button
+            type="button"
+            className="cli-btn cli-btn-secondary"
+            style={{ padding: '2px 8px', fontSize: '10px' }}
+            onClick={async () => {
+              if (!server) return;
+              const res = await window.mcServerAPI.exportWorldSave(server.id);
+              setStatusMsg(res.success ? `[EXPORTED] World saved to ${res.filePath}` : `[ERROR] ${res.message}`);
+            }}
+          >
+            <Download size={11} /> Export World .zip
+          </button>
+        </div>
+        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              className="cli-input"
+              style={{ flex: 1, minWidth: '240px' }}
+              placeholder="Paste path to .zip or Minecraft world folder..."
+              value={customWorldPath}
+              onChange={(e) => setCustomWorldPath(e.target.value)}
+            />
+            <button
+              type="button"
+              className="cli-btn"
+              onClick={async () => {
+                if (!server || !customWorldPath.trim()) return;
+                if (server.status === 'running') { notifyError('Stop the server before importing a world.'); return; }
+                const res = await window.mcServerAPI.importWorldSave(server.id, customWorldPath.trim());
+                setStatusMsg(res.success ? `Imported: ${res.message}` : `Error: ${res.message}`);
+              }}
+            >
+              <Upload size={12} /> Import World
+            </button>
+          </div>
+          {localSaves.length > 0 && (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className="text-muted" style={{ fontSize: '11px' }}>Local Saves:</span>
+              {localSaves.slice(0, 6).map(save => (
+                <button
+                  key={save.path}
+                  type="button"
+                  className="cli-btn cli-btn-muted"
+                  style={{ padding: '3px 9px', fontSize: '11px' }}
+                  onClick={async () => {
+                    if (!server) return;
+                    if (server.status === 'running') { notifyError('Stop the server before importing a world.'); return; }
+                    const ok = await customConfirm(`Import singleplayer world "${save.name}" into this server?`, {
+                      title: 'Import World',
+                      confirmLabel: 'Import'
+                    });
+                    if (!ok) return;
+                    const res = await window.mcServerAPI.importWorldSave(server.id, save.path);
+                    setStatusMsg(res.success ? `Imported: ${res.message}` : `Error: ${res.message}`);
+                  }}
+                >
+                  {save.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Google Drive World Backup */}
+      <div className="cli-pane">
+        <div className="cli-pane-header">
+          <span>Google Drive World Backup</span>
+          <span className="text-muted">Cloud Archive Sync</span>
+        </div>
+        <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
+          <p className="text-muted" style={{ margin: 0 }}>
+            Archive your world and sync it directly to your Google Drive Desktop folder (or configured Drive webhook in App Settings).
+          </p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              className="cli-input"
+              style={{ flex: 1, minWidth: '240px' }}
+              placeholder="Google Drive folder (e.g. G:\My Drive\ObsiForge Backups)"
+              value={driveFolder}
+              onChange={(e) => setDriveFolder(e.target.value)}
+            />
+            <button
+              type="button"
+              className="cli-btn"
+              disabled={backingUpDrive || !server}
+              onClick={async () => {
+                if (!server) return;
+                setBackingUpDrive(true);
+                const res = await window.mcServerAPI.backupToGoogleDrive(server.id, driveFolder, googleDriveWebhook);
+                setBackingUpDrive(false);
+                setStatusMsg(res.message || (res.success ? 'Backed up to Google Drive.' : 'Backup failed.'));
+                refreshBackups();
+              }}
+            >
+              <Upload size={13} /> {backingUpDrive ? 'Uploading...' : 'Backup World to Google Drive'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

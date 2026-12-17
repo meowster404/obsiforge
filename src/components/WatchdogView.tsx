@@ -82,32 +82,31 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
   const diagnosis = selectedReport ? analyzeCrash(selectedReport.fullContent) : null;
 
   return (
-    <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '14px', overflowY: 'auto' }}>
+    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
       {/* Watchdog Status Card */}
       <div className="cli-pane" style={{ padding: '14px' }}>
         <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <RotateCw size={14} color="var(--primary)" /> AUTOMATIC WATCHDOG // PROCESS RESILIENCE
+            <RotateCw size={14} color="var(--amethyst)" /> Automatic Watchdog
           </span>
-          <span className="text-cyan">[DAEMON ACTIVE]</span>
+          <span className="status-badge status-online">Daemon Active</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontWeight: 800, fontSize: '13px', color: 'var(--primary)' }}>
-              AUTOMATIC CRASH REBOOT WATCHDOG
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
+              Automatic Crash Reboot Watchdog
             </div>
-            <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-              Monitors server process exit codes. If an abnormal crash occurs, automatically reboots server within 5s (capped at 3 retries to prevent boot loops).
+            <div className="text-muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+              Monitors server exit codes and automatically reboots within 5s on crash (up to 3 retries).
             </div>
           </div>
 
           <button
             className={`cli-btn ${server?.autoRestart ? '' : 'cli-btn-muted'}`}
-            style={{ fontWeight: 800 }}
             onClick={() => onUpdateServerConfig({ autoRestart: !server?.autoRestart })}
           >
-            [{server?.autoRestart ? 'WATCHDOG: ACTIVE (REBOOT ON CRASH)' : 'WATCHDOG: DISABLED'}]
+            {server?.autoRestart ? 'Watchdog: Active' : 'Watchdog: Disabled'}
           </button>
         </div>
       </div>
@@ -118,8 +117,8 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
         <div className="cli-pane">
           <div className="cli-pane-header">
             <span>&gt; CRASH REPORTS LOG</span>
-            <button className="cli-btn cli-btn-muted" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={loadCrashReports}>
-              <RefreshCw size={10} /> [ RESCAN ]
+            <button className="cli-btn cli-btn-muted" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={loadCrashReports}>
+              <RefreshCw size={11} /> Rescan
             </button>
           </div>
           <div style={{ padding: '6px', overflowY: 'auto', maxHeight: '420px' }}>

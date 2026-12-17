@@ -1,7 +1,7 @@
 export interface ServerConfig {
   id: string;
   name: string;
-  engine: 'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge' | 'neoforge';
+  engine: 'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge' | 'neoforge' | 'bedrock';
   mcVersion: string;
   port: number;
   minRam: number;
@@ -9,7 +9,12 @@ export interface ServerConfig {
   javaPath: string;
   jarFile: string;
   onlineMode: boolean;
+  gamemode?: 'survival' | 'creative' | 'adventure' | 'spectator';
+  hardcore?: boolean;
+  hostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale';
+  hostRegion?: string;
   autoRestart: boolean;
+  autoBackupInterval?: 'off' | '2h' | '6h' | '24h';
   useAikarFlags: boolean;
   created: number;
   status?: 'stopped' | 'starting' | 'running' | 'stopping';
@@ -106,7 +111,7 @@ export interface McServerAPI {
   openFolder: (path: string) => Promise<boolean>;
 
   getServers: () => Promise<ServerConfig[]>;
-  createServer: (config: Partial<ServerConfig> & { downloadEngine?: boolean; gamemode?: string; difficulty?: string; maxPlayers?: number; motd?: string }) => Promise<ServerConfig>;
+  createServer: (config: Partial<ServerConfig> & { downloadEngine?: boolean; gamemode?: string; hardcore?: boolean; difficulty?: string; maxPlayers?: number; motd?: string; seed?: string }) => Promise<ServerConfig>;
   updateServer: (serverId: string, data: Partial<ServerConfig>) => Promise<ServerConfig | null>;
   deleteServer: (serverId: string) => Promise<boolean>;
 
@@ -140,12 +145,36 @@ export interface McServerAPI {
   createBackup: (serverId: string, name?: string) => Promise<{ success: boolean; fileName: string }>;
   restoreBackup: (serverId: string, fileName: string) => Promise<{ success: boolean }>;
   deleteBackup: (serverId: string, fileName: string) => Promise<boolean>;
+  backupToGoogleDrive: (serverId: string, drivePath: string, webhookUrl?: string) => Promise<{ success: boolean; fileName?: string; message?: string }>;
 
   getCrashReports: (serverId: string) => Promise<CrashReport[]>;
 
   getTunnelInfo: (serverId: string) => Promise<TunnelInfo>;
   startPlayitTunnel: () => Promise<{ success: boolean; message?: string }>;
   stopPlayitTunnel: () => Promise<{ success: boolean }>;
+
+  // Aternos Wake-on-Join Proxy
+  startAternosWakeProxy: (config: { listenPort: number; aternosHost: string; aternosPort: number; aternosUrl?: string; wakeWebhookUrl?: string }) => Promise<{ success: boolean; message?: string }>;
+  stopAternosWakeProxy: () => Promise<{ success: boolean }>;
+  getAternosWakeStatus: () => Promise<{ running: boolean; listenPort?: number; aternosHost?: string; aternosPort?: number }>;
+  onAternosWakeLog: (callback: (data: string) => void) => () => void;
+
+  // Java Runtime Manager
+  installPortableJava: (majorVersion: number) => Promise<{ success: boolean; javaPath?: string; message?: string }>;
+  installSystemJavaWinget: () => Promise<{ success: boolean; message?: string }>;
+
+  // Crossplay (GeyserMC + Floodgate)
+  installCrossplay: (serverId: string) => Promise<{ success: boolean; message?: string }>;
+
+  // World Save Importer & Exporter
+  listLocalMinecraftSaves: () => Promise<Array<{ name: string; path: string; modified: number }>>;
+  importWorldSave: (serverId: string, sourcePath: string) => Promise<{ success: boolean; message?: string }>;
+  exportWorldSave: (serverId: string) => Promise<{ success: boolean; filePath?: string; message?: string }>;
+
+  // Direct OCI Launch, UPnP & Discord RPC
+  launchOciInstance: (config: { tenancyOcid: string; userOcid: string; compartmentOcid: string; fingerprint: string; region: string; privateKeyPem: string; displayName?: string; shape?: string; ocpus?: number; memoryInGBs?: number; subnetId?: string; imageId?: string }) => Promise<{ success: boolean; instanceId?: string; message?: string }>;
+  forwardPortUpnp: (port: number) => Promise<{ success: boolean; message?: string }>;
+  updateDiscordRpc: (payload: { details: string; state: string; active: boolean }) => Promise<{ success: boolean; message?: string }>;
 
   onServerLog: (callback: (data: ServerLog) => void) => () => void;
   onServerStatusChanged: (callback: (data: { serverId: string; status: string }) => void) => () => void;

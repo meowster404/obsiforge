@@ -222,6 +222,7 @@ export function initializeMockAPIIfNeeded() {
       createBackup: async (_id, name) => ({ success: true, fileName: `backup_${name || 'snap'}_${Date.now()}.zip` }),
       restoreBackup: async () => ({ success: true }),
       deleteBackup: async () => true,
+      backupToGoogleDrive: async () => ({ success: true, fileName: 'world_gdrive.zip', message: 'Backed up to Google Drive (mock)' }),
 
       getCrashReports: async () => [
         {
@@ -242,10 +243,25 @@ export function initializeMockAPIIfNeeded() {
       startPlayitTunnel: async () => ({ success: true }),
       stopPlayitTunnel: async () => ({ success: true }),
 
+      startAternosWakeProxy: async () => ({ success: true }),
+      stopAternosWakeProxy: async () => ({ success: true }),
+      getAternosWakeStatus: async () => ({ running: false }),
+
+      installPortableJava: async (majorVersion) => ({ success: true, javaPath: `C:\\ObsiForge\\runtimes\\java-${majorVersion}\\bin\\java.exe` }),
+      installSystemJavaWinget: async () => ({ success: true, message: 'Mock winget install triggered' }),
+      installCrossplay: async () => ({ success: true, message: 'GeyserMC + Floodgate installed (mock)' }),
+      listLocalMinecraftSaves: async () => [],
+      importWorldSave: async () => ({ success: true, message: 'World imported (mock)' }),
+      exportWorldSave: async () => ({ success: true, filePath: 'world_export.zip' }),
+      launchOciInstance: async () => ({ success: true, instanceId: 'ocid1.instance.mock' }),
+      forwardPortUpnp: async (port) => ({ success: true, message: `UPnP mapped port ${port} (mock)` }),
+      updateDiscordRpc: async () => ({ success: true }),
+
       onServerLog: (cb) => { logListeners.push(cb); return () => { logListeners = logListeners.filter(l => l !== cb); }; },
       onServerStatusChanged: (cb) => { statusListeners.push(cb); return () => { statusListeners = statusListeners.filter(l => l !== cb); }; },
       onResourceStats: (cb) => { statsListeners.push(cb); return () => { statsListeners = statsListeners.filter(l => l !== cb); }; },
       onTunnelLog: () => () => {},
+      onAternosWakeLog: () => () => {},
       onDownloadProgress: () => () => {},
       downloadAndInstallUpdate: async () => ({ success: true }),
       onUpdateDownloadProgress: () => () => {}

@@ -1,34 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { X, Download } from 'lucide-react';
 import { ENDPOINTS } from '../config/endpoints';
+import { ProviderIcon } from './ProviderIcons';
+import { notifyError } from '../utils/toast';
 
 interface CreateServerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreate: (config: any) => Promise<void>;
   maxCloudRam?: number;
+  initialHostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale';
 }
 
 export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   isOpen,
   onClose,
   onCreate,
-  maxCloudRam = 24
+  maxCloudRam = 24,
+  initialHostService = 'local'
 }) => {
   const [name, setName] = useState('NODE_SURVIVAL_01');
-  const [engine, setEngine] = useState<'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge'>('paper');
-  const [mcVersion, setMcVersion] = useState('Latest Release (Auto-Detect: 26.3)');
+  const [engine, setEngine] = useState<'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge' | 'bedrock'>('paper');
+  const [mcVersion, setMcVersion] = useState('Latest Release (Auto-Detect: 1.21.4)');
   const [versions, setVersions] = useState<string[]>([
-    'Latest Release (Auto-Detect: 26.3)',
-    '26.3',
-    '26.2',
-    '26.1',
-    '26.0',
+    'Latest Release (Auto-Detect: 1.21.4)',
     '1.21.4',
-    '1.21.3',
     '1.21.1',
-    '1.21',
-    '1.20.6',
     '1.20.4',
     '1.20.1',
     '1.19.4',
@@ -41,6 +38,9 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [minRam, setMinRam] = useState(2);
   const [maxRam, setMaxRam] = useState(Math.min(8, maxCloudRam));
   const [onlineMode, setOnlineMode] = useState(false);
+  const [serverMode, setServerMode] = useState<'survival' | 'creative' | 'adventure' | 'hardcore' | 'spectator'>('survival');
+  const [hostService, setHostService] = useState<'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale'>(initialHostService);
+  const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -78,6 +78,12 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
           if (!isCancelled && Array.isArray(data)) {
             const stable = data.filter((v: any) => v.stable).map((v: any) => v.version);
             setVersions([`Latest Release (Auto-Detect: ${stable[0]})`, ...stable]);
+          }
+        } else if (engine === 'bedrock') {
+          if (!isCancelled) {
+            const bedrockVersions = ['Latest Release (Auto-Detect: 1.21.51.02)', '1.21.51.02', '1.21.44.01', '1.21.31.04'];
+            setVersions(bedrockVersions);
+            setMcVersion(bedrockVersions[0]);
           }
         } else {
           // Vanilla / Mojang manifest
@@ -117,6 +123,10 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         minRam,
         maxRam,
         onlineMode,
+        gamemode: serverMode === 'hardcore' ? 'survival' : serverMode,
+        hardcore: serverMode === 'hardcore',
+        hostService,
+        starterMods: selectedStarterMods,
         downloadEngine,
         seed: seed.trim(),
         autoRestart: true,
@@ -124,7 +134,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       });
       onClose();
     } catch (err: any) {
-      alert('Error creating server: ' + err.message);
+      notifyError('Error creating server: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -137,198 +147,346 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       left: 0,
       width: '100vw',
       height: '100vh',
-      background: 'rgba(0, 0, 0, 0.85)',
+      background: 'rgba(6, 7, 10, 0.82)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      zIndex: 10000
+      zIndex: 10000,
+      padding: '16px'
     }}>
-      <div className="cli-pane" style={{ width: '600px', maxWidth: '95vw', border: '1px solid var(--primary)' }}>
-        <div className="cli-pane-header">
-          <span className="header-allcaps" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <img src="./logo.png" alt="ObsiForge" style={{ width: '18px', height: '18px', objectFit: 'contain', filter: 'drop-shadow(0 0 4px #00e5ff)' }} />
-            <span>+--- INITIATE NEW MINECRAFT NODE ---+</span>
+      <div className="cli-pane" style={{ width: '620px', maxWidth: '95vw', boxShadow: 'var(--shadow-md)', maxHeight: '88dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="cli-pane-header" style={{ padding: '12px 16px', flexShrink: 0 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)', fontSize: '13px', fontWeight: 700 }}>
+            <img src="./obsiforge-icon.svg" alt="ObsiForge" style={{ width: '18px', height: '18px', objectFit: 'contain' }} />
+            <span>Create New Minecraft Server</span>
           </span>
-          <button className="cli-btn cli-btn-muted" style={{ padding: '1px 6px' }} onClick={onClose}>
-            <X size={12} />
+          <button type="button" className="cli-btn cli-btn-muted" style={{ padding: '4px 7px' }} onClick={onClose} aria-label="Close">
+            <X size={13} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* Node Name & Port */}
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto', flex: 1 }}>
+            {/* Node Name & Port */}
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
+                  SERVER NODE NAME:
+                </label>
+                <input
+                  type="text"
+                  className="cli-input"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+                <span className="text-muted" style={{ fontSize: '10px', marginTop: '4px', display: 'block' }}>
+                  Join Address: <strong className="text-cyan">{(name || 'node').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'node'}.[code].obsiforge.ply.gg</strong>
+                </span>
+              </div>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
+                  PORT:
+                </label>
+                <input
+                  type="number"
+                  className="cli-input"
+                  value={port}
+                  onChange={(e) => setPort(parseInt(e.target.value, 10))}
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Engine & MC Version */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div>
+                <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
+                  SERVER ENGINE:
+                </label>
+                <select
+                  className="cli-select"
+                  style={{ width: '100%' }}
+                  value={engine}
+                  onChange={(e) => {
+                    const nextEng = e.target.value as any;
+                    setEngine(nextEng);
+                    if (nextEng === 'fabric') setSelectedStarterMods(['fabric-api', 'lithium', 'ferrite-core']);
+                    else if (nextEng === 'forge') setSelectedStarterMods(['ferrite-core', 'spark']);
+                    else if (nextEng === 'paper' || nextEng === 'purpur') setSelectedStarterMods(['spark']);
+                    else setSelectedStarterMods([]);
+                  }}
+                >
+                  <option value="paper">Paper (Fast, Plugins) · Recommended</option>
+                  <option value="purpur">Purpur (High Performance)</option>
+                  <option value="fabric">Fabric (Modern Mods)</option>
+                  <option value="vanilla">Vanilla (Official Mojang)</option>
+                  <option value="forge">Forge (Classic Modpacks)</option>
+                  <option value="bedrock">Bedrock Dedicated Server (MCPE)</option>
+                </select>
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                    MINECRAFT VERSION:
+                  </label>
+                  <span className="text-cyan" style={{ fontSize: '10px', fontWeight: 600 }}>
+                    {loadingVersions ? '▲ [FETCHING LIVE API...]' : '● [OFFICIAL API SYNCED]'}
+                  </span>
+                </div>
+                <select
+                  className="cli-select"
+                  style={{ width: '100%' }}
+                  value={mcVersion}
+                  onChange={(e) => setMcVersion(e.target.value)}
+                >
+                  {versions.map(v => (
+                    <option key={v} value={v}>{v.replace('Latest Release (Auto-Detect: ', 'Latest (').replace(')', ')')}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* World Seed (Auto-random if blank) */}
             <div>
-              <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
-                SERVER NODE NAME:
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                  WORLD SEED: <span className="text-muted" style={{ fontWeight: 400 }}>(Auto-generates random seed if left blank)</span>
+                </label>
+                <button
+                  type="button"
+                  className="cli-btn cli-btn-secondary"
+                  style={{ fontSize: '11px', padding: '3px 9px' }}
+                  onClick={handleGenerateRandomSeed}
+                >
+                  Random Seed
+                </button>
+              </div>
               <input
                 type="text"
                 className="cli-input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-              <span className="text-muted" style={{ fontSize: '10px', marginTop: '4px', display: 'block' }}>
-                Join Address: <strong className="text-cyan">{(name || 'node').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'node'}.[code].obsiforge.ply.gg</strong>
-              </span>
-            </div>
-            <div>
-              <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
-                PORT:
-              </label>
-              <input
-                type="number"
-                className="cli-input"
-                value={port}
-                onChange={(e) => setPort(parseInt(e.target.value, 10))}
-                required
+                style={{ fontSize: '12px', fontFamily: 'monospace' }}
+                placeholder="e.g. -4829104810294821 or leave blank for auto-random..."
+                value={seed}
+                onChange={(e) => setSeed(e.target.value)}
               />
             </div>
-          </div>
 
-          {/* Engine & MC Version */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div>
-              <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
-                SERVER ENGINE:
-              </label>
-              <select
-                className="cli-select"
-                style={{ width: '100%' }}
-                value={engine}
-                onChange={(e) => setEngine(e.target.value as any)}
-              >
-                <option value="paper">Paper (Fast, Plugin Support) [Recommended]</option>
-                <option value="purpur">Purpur (High Performance, Custom Tweaks)</option>
-                <option value="fabric">Fabric (Modern Mod Support)</option>
-                <option value="vanilla">Vanilla (Official Mojang)</option>
-                <option value="forge">Forge (Classic Modpacks)</option>
-              </select>
+            {/* RAM Allocation based on Cloud Tier */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 600 }}>MIN RAM (-Xms):</label>
+                  <span className="text-amethyst" style={{ fontSize: '11px', fontWeight: 700 }}>{minRam} GB</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max={Math.max(2, Math.floor(maxCloudRam / 2))}
+                  value={minRam}
+                  onChange={(e) => setMinRam(parseInt(e.target.value, 10))}
+                  style={{ width: '100%', accentColor: 'var(--amethyst)' }}
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 600 }}>MAX RAM (-Xmx):</label>
+                  <span className="text-amethyst" style={{ fontSize: '11px', fontWeight: 700 }}>{maxRam} GB / {maxCloudRam} GB</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max={maxCloudRam}
+                  value={maxRam}
+                  onChange={(e) => setMaxRam(parseInt(e.target.value, 10))}
+                  style={{ width: '100%', accentColor: 'var(--amethyst)' }}
+                />
+              </div>
             </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 700 }}>
-                  MINECRAFT VERSION:
+
+            {/* Hosting Service Selector */}
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  HOSTING SERVICE:
                 </label>
-                <span className="text-cyan" style={{ fontSize: '10px', fontWeight: 600 }}>
-                  {loadingVersions ? '▲ [FETCHING LIVE API...]' : '● [OFFICIAL API SYNCED]'}
+                <span className="text-accent" style={{ fontSize: '10px', fontWeight: 700 }}>
+                  {hostService.toUpperCase()}
                 </span>
               </div>
-              <select
-                className="cli-select"
-                style={{ width: '100%' }}
-                value={mcVersion}
-                onChange={(e) => setMcVersion(e.target.value)}
-              >
-                {versions.map(v => (
-                  <option key={v} value={v}>Minecraft {v}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* World Seed (Auto-random if blank) */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700 }}>
-                WORLD SEED: <span className="text-muted" style={{ fontWeight: 400 }}>(Auto-generates random seed if left blank)</span>
-              </label>
-              <button
-                type="button"
-                className="cli-btn cli-btn-secondary"
-                style={{ fontSize: '10px', padding: '2px 8px' }}
-                onClick={handleGenerateRandomSeed}
-              >
-                🎲 [ RANDOM SEED ]
-              </button>
-            </div>
-            <input
-              type="text"
-              className="cli-input"
-              style={{ fontSize: '12px', fontFamily: 'monospace' }}
-              placeholder="e.g. -4829104810294821 or leave blank for auto-random..."
-              value={seed}
-              onChange={(e) => setSeed(e.target.value)}
-            />
-          </div>
-
-          {/* RAM Allocation based on Cloud Tier */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 700 }}>MIN RAM (-Xms):</label>
-                <span className="text-amber" style={{ fontSize: '11px', fontWeight: 800 }}>{minRam} GB</span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                {([
+                  { id: 'local', label: 'Local' },
+                  { id: 'oci', label: 'Oracle OCI' },
+                  { id: 'aws', label: 'AWS EC2' },
+                  { id: 'gcp', label: 'Google GCP' },
+                  { id: 'azure', label: 'Azure VM' },
+                  { id: 'aternos', label: 'Aternos' },
+                  { id: 'tailscale', label: 'Tailscale' }
+                ] as const).map((svc) => {
+                  const active = hostService === svc.id;
+                  return (
+                    <button
+                      key={svc.id}
+                      type="button"
+                      onClick={() => setHostService(svc.id)}
+                      className="cli-btn"
+                      style={{
+                        padding: '6px 4px',
+                        fontSize: '11px',
+                        fontWeight: active ? 600 : 500,
+                        justifyContent: 'center',
+                        borderColor: active ? 'var(--accent)' : 'var(--border)',
+                        color: active ? '#ffffff' : 'var(--muted-text)',
+                        background: active ? 'var(--accent)' : 'var(--bg-pane)'
+                      }}
+                    >
+                      <ProviderIcon provider={svc.id} size={14} />
+                      <span>{svc.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <input
-                type="range"
-                min="1"
-                max={Math.max(2, Math.floor(maxCloudRam / 2))}
-                value={minRam}
-                onChange={(e) => setMinRam(parseInt(e.target.value, 10))}
-                style={{ width: '100%', accentColor: 'var(--primary)' }}
-              />
             </div>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 700 }}>MAX RAM (-Xmx):</label>
-                <span className="text-primary" style={{ fontSize: '11px', fontWeight: 800 }}>{maxRam} GB / {maxCloudRam} GB</span>
-              </div>
-              <input
-                type="range"
-                min="1"
-                max={maxCloudRam}
-                value={maxRam}
-                onChange={(e) => setMaxRam(parseInt(e.target.value, 10))}
-                style={{ width: '100%', accentColor: 'var(--primary)' }}
-              />
-            </div>
-          </div>
 
-          {/* Cracked Client Support Toggle */}
-          <div style={{
-            background: !onlineMode ? '#1c1203' : '#050a05',
-            border: `1px solid ${!onlineMode ? 'var(--secondary)' : 'var(--border)'}`,
-            padding: '10px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '12px', color: !onlineMode ? 'var(--secondary)' : 'var(--primary)' }}>
-                  ENABLE CRACKED / OFFLINE CLIENTS (online-mode=false)
+            {/* Server Mode Section */}
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  SERVER MODE (DEFAULT GAMEMODE):
+                </label>
+                <span className="text-amethyst" style={{ fontSize: '10px', fontWeight: 700 }}>
+                  {serverMode.toUpperCase()}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+                {([
+                  { id: 'survival', label: 'Survival' },
+                  { id: 'creative', label: 'Creative' },
+                  { id: 'adventure', label: 'Adventure' },
+                  { id: 'hardcore', label: 'Hardcore' },
+                  { id: 'spectator', label: 'Spectator' }
+                ] as const).map((mode) => {
+                  const active = serverMode === mode.id;
+                  const isHardcore = mode.id === 'hardcore';
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setServerMode(mode.id)}
+                      className="cli-btn"
+                      style={{
+                        padding: '6px 4px',
+                        fontSize: '11px',
+                        fontWeight: active ? 600 : 500,
+                        justifyContent: 'center',
+                        borderColor: active ? (isHardcore ? 'var(--error)' : 'var(--accent)') : 'var(--border)',
+                        color: active ? '#ffffff' : (isHardcore ? 'var(--error)' : 'var(--muted-text)'),
+                        background: active ? (isHardcore ? 'var(--error)' : 'var(--accent)') : 'var(--bg-pane)'
+                      }}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Cracked Client Support Toggle */}
+            <div style={{
+              background: 'var(--bg-input)',
+              border: `1px solid ${!onlineMode ? 'var(--accent-border)' : 'var(--border)'}`,
+              borderRadius: 'var(--radius-sm)',
+              padding: '10px 12px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '12px', color: !onlineMode ? 'var(--accent)' : 'var(--text-primary)' }}>
+                    Allow Cracked / Offline Clients (online-mode=false)
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '11px' }}>
+                    Allows friends with non-premium launchers to join your server.
+                  </div>
                 </div>
-                <div className="text-muted" style={{ fontSize: '10px' }}>
-                  Allows friends with cracked/non-premium launchers to join your server.
+                <input
+                  type="checkbox"
+                  checked={!onlineMode}
+                  onChange={(e) => setOnlineMode(!e.target.checked)}
+                  style={{ width: '17px', height: '17px', accentColor: 'var(--accent)', cursor: 'pointer' }}
+                />
+              </div>
+            </div>
+
+            {/* Starter Mods / Plugins for Modded & Plugin Servers */}
+            {(engine === 'fabric' || engine === 'forge' || engine === 'paper' || engine === 'purpur') && (
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <label style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                    Starter {engine === 'fabric' || engine === 'forge' ? 'Mods' : 'Plugins'} (Optional)
+                  </label>
+                  <span className="text-muted" style={{ fontSize: '11px' }}>
+                    {selectedStarterMods.length} selected
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {(engine === 'fabric' || engine === 'forge'
+                    ? [
+                      { slug: 'fabric-api', label: 'Fabric API' },
+                      { slug: 'lithium', label: 'Lithium' },
+                      { slug: 'ferrite-core', label: 'FerriteCore' },
+                      { slug: 'spark', label: 'Spark Profiler' },
+                      { slug: 'simple-voice-chat', label: 'Simple Voice Chat' }
+                    ]
+                    : [
+                      { slug: 'spark', label: 'Spark Profiler' },
+                      { slug: 'viaversion', label: 'ViaVersion' },
+                      { slug: 'luckperms', label: 'LuckPerms' },
+                      { slug: 'worldedit', label: 'WorldEdit' },
+                      { slug: 'geyser', label: 'GeyserMC' }
+                    ]
+                  ).map(mod => {
+                    const active = selectedStarterMods.includes(mod.slug);
+                    return (
+                      <button
+                        key={mod.slug}
+                        type="button"
+                        className={`pill-chip ${active ? 'active' : ''}`}
+                        style={active ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' } : undefined}
+                        onClick={() => setSelectedStarterMods(prev =>
+                          prev.includes(mod.slug) ? prev.filter(s => s !== mod.slug) : [...prev, mod.slug]
+                        )}
+                      >
+                        {mod.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            )}
+
+            {/* Auto Download Engine Checkbox */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <input
                 type="checkbox"
-                checked={!onlineMode}
-                onChange={(e) => setOnlineMode(!e.target.checked)}
-                style={{ width: '18px', height: '18px', accentColor: 'var(--secondary)', cursor: 'pointer' }}
+                id="autoDownload"
+                checked={downloadEngine}
+                onChange={(e) => setDownloadEngine(e.target.checked)}
+                style={{ accentColor: 'var(--amethyst)' }}
               />
+              <label htmlFor="autoDownload" style={{ fontSize: '12px', cursor: 'pointer', color: 'var(--muted-text)' }}>
+                Automatically download official {engine.toUpperCase()} server binary
+              </label>
             </div>
+
           </div>
 
-          {/* Auto Download Engine Checkbox */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <input
-              type="checkbox"
-              id="autoDownload"
-              checked={downloadEngine}
-              onChange={(e) => setDownloadEngine(e.target.checked)}
-              style={{ accentColor: 'var(--primary)' }}
-            />
-            <label htmlFor="autoDownload" style={{ fontSize: '11px', cursor: 'pointer' }}>
-              Automatically download official {engine.toUpperCase()} server jar from API
-            </label>
-          </div>
-
-          {/* Footer Actions */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
+          {/* Sticky Footer Actions */}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '12px 16px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
             <button type="button" className="cli-btn cli-btn-muted" onClick={onClose} disabled={isSubmitting}>
-              [ CANCEL ]
+              Cancel
             </button>
-            <button type="submit" className="cli-btn" style={{ fontWeight: 800 }} disabled={isSubmitting}>
-              <Download size={13} /> [{isSubmitting ? 'PROVISIONING...' : 'INITIALIZE SERVER'}]
+            <button type="submit" className="cli-btn" disabled={isSubmitting}>
+              <Download size={13} /> {isSubmitting ? 'Creating...' : 'Create Server'}
             </button>
           </div>
         </form>

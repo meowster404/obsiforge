@@ -120,39 +120,67 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       left: 0,
       width: '100vw',
       height: '100vh',
-      background: 'rgba(0, 0, 0, 0.88)',
+      background: 'rgba(6, 7, 10, 0.82)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 10001
     }}>
-      <div className="cli-pane" style={{ width: '680px', maxWidth: '95vw', border: '1px solid var(--primary)', maxHeight: '90vh', overflowY: 'auto' }}>
+      <div className="cli-pane" style={{ width: '660px', maxWidth: '95vw', maxHeight: '90vh', overflowY: 'auto', boxShadow: 'var(--shadow-md)' }}>
         {/* Header */}
-        <div className="cli-pane-header">
-          <span className="header-allcaps" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <img src="./logo.png" alt="ObsiForge" style={{ width: '18px', height: '18px', objectFit: 'contain', filter: 'drop-shadow(0 0 4px #00e5ff)' }} />
-            <span>OBSIFORGE // USER PROFILE &amp; SECURITY SETTINGS</span>
+        <div className="cli-pane-header" style={{ padding: '12px 16px' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)', fontSize: '13px', fontWeight: 700 }}>
+            <img src="./obsiforge-icon.svg" alt="ObsiForge" style={{ width: '18px', height: '18px', objectFit: 'contain' }} />
+            <span>User Profile &amp; Security</span>
           </span>
-          <button className="cli-btn cli-btn-muted" style={{ padding: '1px 6px' }} onClick={onClose}>
-            <X size={12} />
+          <button className="cli-btn cli-btn-muted" style={{ padding: '4px 7px' }} onClick={onClose} aria-label="Close">
+            <X size={13} />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', background: '#050a05' }}>
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)', padding: '0 12px', gap: '4px' }}>
           <button
-            className={`cli-btn ${activeTab === 'profile' ? '' : 'cli-btn-muted'}`}
-            style={{ flex: 1, padding: '10px', border: 'none', borderBottom: activeTab === 'profile' ? '2px solid var(--primary)' : 'none', fontWeight: 700 }}
+            type="button"
+            style={{
+              flex: 1,
+              padding: '10px',
+              border: 'none',
+              borderBottom: activeTab === 'profile' ? '2px solid var(--amethyst)' : '2px solid transparent',
+              background: 'transparent',
+              color: activeTab === 'profile' ? 'var(--text-primary)' : 'var(--muted-text)',
+              fontWeight: 600,
+              fontSize: '12px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              cursor: 'pointer'
+            }}
             onClick={() => { setActiveTab('profile'); setStatusMsg(null); }}
           >
-            <Shield size={13} /> [ PROFILE &amp; SECURITY ]
+            <Shield size={13} color={activeTab === 'profile' ? 'var(--amethyst)' : 'var(--muted-text)'} /> Profile &amp; Security
           </button>
           <button
-            className={`cli-btn ${activeTab === 'audit' ? 'cli-btn-secondary' : 'cli-btn-muted'}`}
-            style={{ flex: 1, padding: '10px', border: 'none', borderBottom: activeTab === 'audit' ? '2px solid var(--secondary)' : 'none', fontWeight: 700 }}
+            type="button"
+            style={{
+              flex: 1,
+              padding: '10px',
+              border: 'none',
+              borderBottom: activeTab === 'audit' ? '2px solid var(--amethyst)' : '2px solid transparent',
+              background: 'transparent',
+              color: activeTab === 'audit' ? 'var(--text-primary)' : 'var(--muted-text)',
+              fontWeight: 600,
+              fontSize: '12px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              cursor: 'pointer'
+            }}
             onClick={() => { setActiveTab('audit'); setStatusMsg(null); loadAuditLogs(); }}
           >
-            <ShieldAlert size={13} /> [ ACTIVITY &amp; AUDIT LOGS ]
+            <ShieldAlert size={13} color={activeTab === 'audit' ? 'var(--amethyst)' : 'var(--muted-text)'} /> Activity &amp; Audit Logs
           </button>
         </div>
 
@@ -181,25 +209,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {activeTab === 'profile' && currentUser && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {/* Account Summary Banner */}
-              <div className="cli-pane" style={{ padding: '14px', background: '#071507' }}>
+              <div className="cli-pane" style={{ padding: '14px', background: 'var(--bg-input)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ width: '38px', height: '38px', background: '#0c260c', border: '1px solid var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ width: '40px', height: '40px', borderRadius: '999px', background: 'var(--amethyst-soft)', border: '1px solid var(--amethyst-border)', color: 'var(--amethyst)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '15px' }}>
                       {currentUser.username.slice(0, 2).toUpperCase()}
                     </div>
                     <div>
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--primary)' }}>
-                        {currentUser.username.toUpperCase()}
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {currentUser.username}
                       </div>
-                      <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-                        ROLE: <span className="status-badge status-online">[{currentUser.role.toUpperCase()}]</span>
-                        <span style={{ marginLeft: '10px' }}>ID: #{currentUser.id}</span>
+                      <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span className="status-badge status-online">{currentUser.role}</span>
+                        <span>ID #{currentUser.id}</span>
                       </div>
                     </div>
                   </div>
 
                   <button className="cli-btn cli-btn-danger" onClick={handleLogout} title="Sign out of current desktop session">
-                    <LogOut size={13} /> [ SIGN OUT ]
+                    <LogOut size={13} /> Sign Out
                   </button>
                 </div>
               </div>
@@ -228,7 +256,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         style={{ flex: 1 }}
                       />
                       <button type="submit" className="cli-btn" disabled={loading}>
-                        [ UPDATE EMAIL ]
+                        Update Email
                       </button>
                     </div>
                   </div>
@@ -291,8 +319,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
-                    <button type="submit" className="cli-btn cli-btn-secondary" style={{ fontWeight: 800 }} disabled={loading}>
-                      <Key size={13} /> [{loading ? 'UPDATING...' : 'UPDATE PASSWORD'}]
+                    <button type="submit" className="cli-btn" disabled={loading}>
+                      <Key size={13} /> {loading ? 'Updating...' : 'Update Password'}
                     </button>
                   </div>
                 </div>

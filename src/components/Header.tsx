@@ -1,7 +1,7 @@
 import React from 'react';
 import { ServerConfig, SystemInfo } from '../types/electron';
 import { ObsiUser, OciGuiConfig, cleanMinecraftAddress } from '../services/neonAuth';
-import { Play, Square, RotateCw, Skull, Plus, Folder, Shield, Key, ChevronLeft, Cloud, Copy, Check } from 'lucide-react';
+import { Play, Square, RotateCw, Skull, Folder, Copy, Check, ChevronLeft } from 'lucide-react';
 
 interface HeaderProps {
   servers: ServerConfig[];
@@ -24,23 +24,15 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  servers,
   currentServer,
-  systemInfo: _systemInfo,
-  currentUser,
   ociConfig,
   isManagingServer,
   onBackToHub,
-  onOpenAuthModal,
-  onSelectServer,
-  onOpenCreateModal,
   onStartServer,
   onStopServer,
   onRestartServer,
   onKillServer,
-  onOpenFolder,
-  onOpenUpdateModal,
-  hasUpdate
+  onOpenFolder
 }) => {
   const [copiedIp, setCopiedIp] = React.useState(false);
   const status = currentServer?.status || 'stopped';
@@ -67,223 +59,116 @@ export const Header: React.FC<HeaderProps> = ({
   const getStatusBadge = () => {
     switch (status) {
       case 'running':
-        return <span className="status-badge status-online">● [ONLINE]</span>;
+        return <span className="status-badge status-online">● Online</span>;
       case 'starting':
-        return <span className="status-badge status-starting">▲ [STARTING...]</span>;
+        return <span className="status-badge status-starting">▲ Starting</span>;
       case 'stopping':
-        return <span className="status-badge status-starting">▼ [STOPPING...]</span>;
+        return <span className="status-badge status-starting">▼ Stopping</span>;
       default:
-        return <span className="status-badge status-stopped">■ [OFFLINE]</span>;
+        return <span className="status-badge status-stopped">■ Offline</span>;
     }
   };
 
-  const getTierLabel = () => {
-    if (!ociConfig?.cloudTier || ociConfig.cloudTier === 'ampere_a1') return 'AMPERE A1';
-    if (ociConfig.cloudTier === 'amd_micro') return 'AMD MICRO';
-    return 'CUSTOM VM';
-  };
+  if (!isManagingServer || !currentServer) {
+    return null;
+  }
 
   return (
-    <header className="cli-pane" style={{ borderBottom: '1px solid var(--border)', background: '#070f07' }}>
-      {/* Top Banner Row */}
-      <div style={{ padding: '6px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px dashed #143314', flexWrap: 'wrap', gap: '6px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <img
-            src="./logo.png"
-            alt="ObsiForge Logo"
-            style={{ width: '24px', height: '24px', objectFit: 'contain', filter: 'drop-shadow(0 0 6px #00e5ff)' }}
-          />
-          <span className="header-allcaps" style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.12em' }}>
-            OBSIFORGE
-          </span>
-          <span className="status-badge" style={{ fontSize: '10px', padding: '1px 5px', color: 'var(--secondary)', borderColor: 'var(--secondary)' }}>
-            v1.0.3b [BETA]
-          </span>
-          <span className="text-muted" style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            | <Cloud size={11} color="var(--primary)" /> OCI VM: <strong className="text-primary">{getTierLabel()}</strong>
-          </span>
-          <span className="text-muted" style={{ fontSize: '11px' }}>
-            | ALLOC: {ociConfig?.allocatedRamGb || 24}GB RAM / {ociConfig?.allocatedCpus || 4} OCPUs
-          </span>
-          <span className="text-muted" style={{ fontSize: '11px' }}>
-            | REGION: <span className="text-cyan">{ociConfig?.region || 'ap-mumbai-1'}</span>
-          </span>
-          <span className="text-muted" style={{ fontSize: '11px' }}>
-            | HOST: {ociConfig?.instanceIp ? ociConfig.instanceIp : '127.0.0.1 (LOCAL)'}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {isManagingServer && getStatusBadge()}
-          {isManagingServer && (
-            <span className="text-amber" style={{ fontSize: '11px' }}>
-              ENGINE: {currentServer?.engine.toUpperCase() || 'NONE'} {currentServer?.mcVersion || ''}
-            </span>
-          )}
-          {isManagingServer && currentServer && !currentServer.onlineMode && (
-            <span className="status-badge" style={{ borderColor: 'var(--secondary)', color: 'var(--secondary)' }}>
-              [CRACKED]
-            </span>
-          )}
-
-          {/* Minecraft Java Client Connection IP Badge */}
-          {isManagingServer && currentServer && (
+    <header style={{
+      background: 'var(--bg-pane)',
+      borderBottom: '1px solid var(--border)',
+      display: 'flex',
+      flexDirection: 'column'
+    }}>
+      {/* Active Server Context Bar */}
+      <div style={{
+        height: '52px',
+        padding: '0 24px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        background: 'var(--bg-pane)'
+      }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
             <button
-              className="cli-btn"
-              onClick={handleCopyIp}
-              title="Click to copy Minecraft Java Multiplayer Server Address"
-              style={{
-                fontSize: '11px',
-                padding: '2px 10px',
-                borderColor: copiedIp ? 'var(--primary)' : 'var(--cyan)',
-                color: copiedIp ? 'var(--primary)' : 'var(--cyan)',
-                background: 'rgba(0, 229, 255, 0.08)',
-                fontWeight: 800,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                cursor: 'pointer'
-              }}
+              type="button"
+              className="cli-btn cli-btn-muted"
+              style={{ padding: '4px 9px', fontSize: '11px' }}
+              onClick={onBackToHub}
             >
-              {copiedIp ? <Check size={12} color="var(--primary)" /> : <Copy size={12} color="var(--cyan)" />}
-              <span>{copiedIp ? '[ COPIED IP! ]' : `[ JAVA IP: ${getMinecraftAddress()} ]`}</span>
+              <ChevronLeft size={13} /> Fleet
             </button>
-          )}
+            <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
+              {currentServer.name}
+            </span>
+            {getStatusBadge()}
+            <span className="status-badge status-stopped" style={{ color: 'var(--amethyst)', borderColor: 'var(--amethyst-border)', background: 'var(--amethyst-soft)' }}>
+              {(currentServer.hostService || 'local').toUpperCase()}
+            </span>
+            <span className="status-badge status-stopped">
+              {currentServer.engine.toUpperCase()} {currentServer.mcVersion}
+            </span>
+            <span className="status-badge status-stopped" style={{ color: currentServer.hardcore ? 'var(--error)' : 'var(--muted-text)' }}>
+              {currentServer.hardcore ? 'Hardcore' : (currentServer.gamemode || 'survival').charAt(0).toUpperCase() + (currentServer.gamemode || 'survival').slice(1)}
+            </span>
+          </div>
 
-          {/* Check for Updates Badge / Button */}
-          <button
-            className={`cli-btn ${hasUpdate ? '' : 'cli-btn-muted'}`}
-            style={{
-              fontSize: '11px',
-              padding: '2px 8px',
-              borderColor: hasUpdate ? 'var(--secondary)' : undefined,
-              color: hasUpdate ? 'var(--secondary)' : undefined,
-              background: hasUpdate ? 'rgba(255, 176, 0, 0.12)' : undefined,
-              fontWeight: hasUpdate ? 800 : 500
-            }}
-            onClick={onOpenUpdateModal}
-            title="Check for software updates from GitHub Releases"
-          >
-            <RotateCw size={11} className={hasUpdate ? 'animate-pulse' : ''} />
-            <span>{hasUpdate ? '[ ▲ UPDATE AVAIL ]' : '[ UPDATES ]'}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="cli-btn cli-btn-muted"
+              onClick={handleCopyIp}
+              title="Copy Minecraft Server Address"
+              style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}
+            >
+              {copiedIp ? <Check size={13} color="var(--primary)" /> : <Copy size={13} color="var(--amethyst)" />}
+              <span>{copiedIp ? 'Copied!' : getMinecraftAddress()}</span>
+            </button>
 
-          {/* User Account / Profile Badge */}
-          <button
-            className={`cli-btn ${currentUser ? 'cli-btn-secondary' : 'cli-btn-muted'}`}
-            style={{ fontSize: '11px', padding: '2px 8px' }}
-            onClick={onOpenAuthModal}
-            title="User Profile & Audit Logs"
-          >
-            {currentUser ? (
-              <>
-                <Shield size={12} /> [{currentUser.username.toUpperCase()} // {currentUser.role.toUpperCase()}]
-              </>
-            ) : (
-              <>
-                <Key size={12} /> [ LOGIN / ACCOUNT ]
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Controls & Server Switcher Row */}
-      <div style={{ padding: '8px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-        {/* Left: Server Switcher or Hub title */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {isManagingServer ? (
-            <>
-              <button
-                className="cli-btn cli-btn-secondary"
-                onClick={onBackToHub}
-                title="Return to Servers Directory Hub"
-                style={{ fontWeight: 800, padding: '4px 10px' }}
-              >
-                <ChevronLeft size={14} /> [ &lt; ALL SERVERS ]
-              </button>
-
-              <span className="text-muted" style={{ fontSize: '12px' }}>TARGET_NODE:</span>
-              <select
-                className="cli-select"
-                value={currentServer?.id || ''}
-                onChange={(e) => {
-                  const selected = servers.find(s => s.id === e.target.value);
-                  if (selected) onSelectServer(selected);
-                }}
-              >
-                {servers.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} [{s.engine.toUpperCase()} {s.mcVersion}] :{s.port}
-                  </option>
-                ))}
-              </select>
-
-              <button className="cli-btn cli-btn-secondary" onClick={onOpenCreateModal} title="Create new server instance">
-                <Plus size={14} /> [ + NEW NODE ]
-              </button>
-
-              {currentServer && (
-                <button className="cli-btn cli-btn-muted" onClick={onOpenFolder} title="Open Server Directory in File Explorer">
-                  <Folder size={14} /> [ DIR ]
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="text-primary" style={{ fontSize: '13px', fontWeight: 800 }}>
-                &gt; CLUSTER NODES HUB
-              </span>
-              <span className="text-muted" style={{ fontSize: '11px' }}>
-                [{servers.length} configured instance{servers.length === 1 ? '' : 's'}]
-              </span>
-            </>
-          )}
-        </div>
-
-        {/* Right: Master Process Controls (Only when managing active server) */}
-        {isManagingServer && currentServer && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {status === 'stopped' ? (
-              <button
-                className="cli-btn"
-                onClick={onStartServer}
-                disabled={!currentServer}
-                style={{ fontWeight: 700 }}
-              >
-                <Play size={14} /> [ INITIATE SERVER ]
+              <button type="button" className="cli-btn cli-btn-success" onClick={onStartServer}>
+                <Play size={13} /> Start
               </button>
             ) : (
-            <>
-              <button
-                className="cli-btn cli-btn-danger"
-                onClick={onStopServer}
-                disabled={status === 'stopping'}
-                title="Graceful Stop (/stop)"
-              >
-                <Square size={14} /> [ STOP ]
+              <button type="button" className="cli-btn cli-btn-secondary" onClick={onStopServer}>
+                <Square size={13} /> Stop
               </button>
-              <button
-                className="cli-btn cli-btn-secondary"
-                onClick={onRestartServer}
-                disabled={status === 'stopping'}
-                title="Graceful Restart"
-              >
-                <RotateCw size={14} /> [ RESTART ]
-              </button>
-              <button
-                className="cli-btn cli-btn-danger"
-                onClick={onKillServer}
-                title="Force Kill Process (SIGKILL)"
-                style={{ opacity: 0.8 }}
-              >
-                <Skull size={14} /> [ FORCE KILL ]
-              </button>
-            </>
-          )}
+            )}
+
+            <button
+              type="button"
+              className="cli-btn cli-btn-muted"
+              onClick={onRestartServer}
+              disabled={status === 'stopped'}
+              aria-label="Restart server"
+              title="Restart Server"
+            >
+              <RotateCw size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="cli-btn cli-btn-danger"
+              onClick={onKillServer}
+              disabled={status === 'stopped'}
+              aria-label="Force kill server"
+              title="Force Kill Process"
+            >
+              <Skull size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="cli-btn cli-btn-muted"
+              onClick={onOpenFolder}
+              aria-label="Open server folder"
+              title="Open Server Directory"
+            >
+              <Folder size={13} />
+            </button>
+          </div>
         </div>
-        )}
-      </div>
     </header>
   );
 };

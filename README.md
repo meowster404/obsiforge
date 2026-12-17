@@ -1,28 +1,30 @@
 # ObsiForge // Cyber-Industrial Minecraft Engine Core
 
-![ObsiForge Version](https://img.shields.io/badge/version-1.0.1b--beta-00e5ff?style=for-the-badge&logo=electron)
+![ObsiForge Version](https://img.shields.io/badge/version-2.0.0b--beta-00e5ff?style=for-the-badge&logo=electron)
 ![Build](https://img.shields.io/badge/build-passing-33ff00?style=for-the-badge)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20(Intel%20%2B%20Silicon)-ffb000?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-MIT-ffb000?style=for-the-badge)
 
-> **ObsiForge** is an advanced cyber-industrial Minecraft Server Management & Cloud Deployment platform built with React, TypeScript, Electron, Neon Serverless PostgreSQL, and Oracle Cloud Infrastructure (OCI).
+> **ObsiForge** is an advanced cyber-industrial Minecraft Server Control Plane & Multi-Cloud Deployment platform built with React, TypeScript, Electron, Neon Serverless PostgreSQL, and support for Oracle Cloud (OCI), AWS EC2, Google Cloud (GCP), Microsoft Azure, Tailscale, and Aternos.
 
 ---
 
 ## ⚡ Key Features
 
-- **24/7 Cloud Persistence**: Deploy decoupled Minecraft server engines to Oracle Cloud Infrastructure (Ampere A1 ARM / AMD Micro) that remain running even when your local PC or application is shut down.
-- **Dynamic Multiplayer Tunnel Routing**: Automatic generation of clean joining hostnames (`{SERVER_NAME}.{RANDOM_CODE}.obsiforge.ply.gg`) with 1-click clipboard copying.
-- **Neon Serverless PostgreSQL Sync**: Encrypted cloud synchronization for server instances, worlds, and role-based access control.
-- **Live Minecraft Engine Manifests**: Direct real-time version stream querying from Mojang, PaperMC, Purpur, and Fabric APIs.
-- **Automated Update Engine**: Seamless GitHub Releases integration querying `meowster404/obsiforge` with in-app notifications and one-click `.exe` installer upgrades.
-- **Built-in System Monitor**: Real-time terminal stats, CPU telemetry, memory utilization graphs, and interactive crash logs.
+- **Multi-Cloud Server Setup (OCI / AWS / GCP / Azure)**: Configure and deploy Minecraft server nodes on Oracle Cloud Infrastructure (with 1-Click OCI REST API Launch), AWS EC2, Google Cloud Compute Engine, or Microsoft Azure VMs with dynamic firewall/security-group CLI commands and 24/7 systemd scripts.
+- **Aternos Auto-Wake on Join Proxy**: Built-in TCP Wake-on-Join listener that forwards players to your Aternos server when online or automatically triggers wake-up when someone tries to join a sleeping world.
+- **Tailscale Mesh VPN & Public Tunnels**: Zero-port-forwarding private Tailnet support alongside Playit.gg (TCP `25565` + Bedrock UDP `19132`), Pinggy SSH tunnels, and UPnP automatic router port forwarding.
+- **Server Mode & Engine Control**: Choose `Survival`, `Creative`, `Adventure`, `Hardcore`, or `Spectator` on server creation, with live manifests for Paper, Purpur, Fabric, Vanilla, Forge, and **Bedrock Dedicated Server (BDS)** plus 1-click **GeyserMC + Floodgate** crossplay.
+- **App-Managed Portable Java Runtime**: One-click Adoptium Temurin portable JDK (`Java 21`, `17`, `8`) installation for Windows & macOS (no admin required), plus `winget` / Homebrew system installation.
+- **Live Telemetry, Backups & World Tools**: Dynamic TPS & tick-lag parsing, automated background zip backups (`2h` / `6h` / `24h`), local `.minecraft/saves` & `.zip` world importer/exporter, interactive console macros, and Discord Rich Presence.
+- **Neon Serverless PostgreSQL Sync**: Encrypted cloud synchronization for server instances, cloud configurations, and role-based access control.
 
 ---
 
 ## 📦 Current Version
 
-- **Current Build**: `1.0.1b` (Public Beta)
-- **Next Release**: `1.0.0` (Official Production Launch)
+- **Current Build**: `2.0.0b` (Public Beta)
+- **Supported Platforms**: Windows (`x64`, `arm64`) & macOS (`Intel x64`, `Apple Silicon arm64`)
 
 ---
 
@@ -39,7 +41,7 @@ Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
 ```
-Fill in your Neon PostgreSQL database URL and settings.
+Fill in your Neon PostgreSQL database URL, `VITE_GITHUB_REPO`, and optional tunnel/Aternos defaults (`VITE_BASE_TUNNEL_DOMAIN`, `VITE_BEDROCK_DEFAULT_PORT`, `VITE_ATERNOS_DEFAULT_URL`).
 
 ### 3. Install Dependencies
 ```bash
@@ -57,22 +59,33 @@ npm run dev:vite
 
 ---
 
-## 🔨 Compiling Windows Installer (.EXE)
+## 🔨 Compiling Desktop Installers (Windows & macOS)
 
-To compile the standalone Windows NSIS installer `.exe`:
+### Windows (`.exe` NSIS Installer — `x64` & `arm64`)
 ```bash
 npm run dist:win
 ```
-The output `.exe` installer will be located in the `release/` directory.
+
+### macOS (`.dmg` & `.zip` — Intel `x64` & Apple Silicon `arm64`)
+Run on a macOS host:
+```bash
+# Build both Intel (x64) and Apple Silicon (arm64):
+npm run dist:mac
+
+# Or build a single architecture:
+npm run dist:mac:x64
+npm run dist:mac:arm64
+```
+All compiled installers are output to the `release/` directory.
 
 ---
 
 ## 🔄 Automated CI/CD (GitHub Actions)
 
-When a version tag is pushed (e.g. `v1.0.1b`), GitHub Actions will automatically:
-1. Compile the production bundles.
-2. Package the Windows `.exe` installer using `electron-builder`.
-3. Create a GitHub Release under `meowster404/obsiforge` tagged as Pre-release for beta builds.
+When a version tag is pushed (e.g. `v2.0.0b`), GitHub Actions automatically:
+1. Compiles the production TypeScript & Vite bundles.
+2. Packages Windows `.exe` (`x64`, `arm64`) on `windows-latest` and macOS `.dmg` / `.zip` (`x64`, `arm64`) on `macos-latest`.
+3. Publishes a GitHub Release under `meowster404/obsiforge` with all installers attached.
 
 ---
 

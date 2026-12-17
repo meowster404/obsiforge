@@ -18,7 +18,10 @@ export interface AuditLogEntry {
   timestamp: string;
 }
 
+export type CloudProvider = 'oci' | 'aws' | 'gcp' | 'azure';
+
 export interface OciGuiConfig {
+  provider?: CloudProvider;
   tenancyOcid: string;
   userOcid: string;
   compartmentOcid: string;
@@ -32,6 +35,25 @@ export interface OciGuiConfig {
   cloudTier?: string;
   allocatedRamGb?: number;
   allocatedCpus?: number;
+  // Multi-cloud provider fields (AWS / GCP / Azure)
+  awsAccessKeyId?: string;
+  awsInstanceType?: string;
+  gcpProjectId?: string;
+  gcpZone?: string;
+  gcpMachineType?: string;
+  azureResourceGroup?: string;
+  azureLocation?: string;
+  azureVmSize?: string;
+  // Tailscale Mesh VPN
+  tailscaleIp?: string;
+  tailscaleHostname?: string;
+  tailscaleAuthKey?: string;
+  // Aternos Auto-Wake
+  aternosAddress?: string;
+  aternosServerUrl?: string;
+  aternosWakePort?: number;
+  aternosWakeWebhook?: string;
+  aternosAutoWakeEnabled?: boolean;
 }
 
 /**

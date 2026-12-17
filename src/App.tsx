@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ServerConfig, SystemInfo, ResourceStats, ServerLog } from './types/electron';
+import { ServerConfig, SystemInfo, ServerLog } from './types/electron';
 import { Header } from './components/Header';
 import { Navigation, NavTab } from './components/Navigation';
-import { ConsoleView } from './components/ConsoleView';
-import { MetricsView } from './components/MetricsView';
 import { AddonsView } from './components/AddonsView';
 import { PlayersView } from './components/PlayersView';
 import { ConfigView } from './components/ConfigView';
@@ -18,6 +16,13 @@ import { CloudServerDirModal } from './components/CloudServerDirModal';
 import { DownloadProgressModal, DownloadProgressState } from './components/DownloadProgressModal';
 import { UpdateModal } from './components/UpdateModal';
 import { OciApiKeyRequiredModal } from './components/OciApiKeyRequiredModal';
+import { SetupWizardModal } from './components/SetupWizardModal';
+import { ProviderCredentialsModal } from './components/ProviderCredentialsModal';
+import { AppSettingsModal } from './components/AppSettingsModal';
+import { CustomDialogModal } from './components/CustomDialogModal';
+import { AppPreferences, loadAppPreferences, applyAppPreferences } from './utils/appPreferences';
+import { ToastItem, subscribeToasts, dismissToast, notifyError, notifySuccess } from './utils/toast';
+import { customConfirm } from './utils/dialog';
 import { gitHubUpdater, UpdateInfo } from './services/updater';
 import { neonAuth, ObsiUser, OciGuiConfig } from './services/neonAuth';
 
@@ -25,17 +30,29 @@ export const App: React.FC = () => {
   const [servers, setServers] = useState<ServerConfig[]>([]);
   const [currentServer, setCurrentServer] = useState<ServerConfig | null>(null);
   const [isManagingServer, setIsManagingServer] = useState(false);
-  const [activeTab, setActiveTab] = useState<NavTab>('console');
+  const [activeTab, setActiveTab] = useState<NavTab>('config');
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const [stats, setStats] = useState<ResourceStats | null>(null);
   const [logs, setLogs] = useState<ServerLog[]>([]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createInitialService, setCreateInitialService] = useState<'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale'>('local');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isCloudDirModalOpen, setIsCloudDirModalOpen] = useState(false);
   const [isOciKeyRequiredModalOpen, setIsOciKeyRequiredModalOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<ObsiUser | null>(neonAuth.getCurrentUser());
   const [ociConfig, setOciConfig] = useState<OciGuiConfig | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
+  const [isAppSettingsOpen, setIsAppSettingsOpen] = useState(false);
+  const [credentialsProvider, setCredentialsProvider] = useState<string | null>(null);
+  const [dismissedUpdateToast, setDismissedUpdateToast] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useEffect(() => subscribeToasts(setToasts), []);
+  const [appPrefs, setAppPrefs] = useState<AppPreferences>(() => {
+    const loaded = loadAppPreferences();
+    applyAppPreferences(loaded);
+    return loaded;
+  });
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [downloadState, setDownloadState] = useState<DownloadProgressState>({
     isOpen: false,
@@ -54,12 +71,9 @@ export const App: React.FC = () => {
       }).catch(e => console.error('Error fetching servers:', e));
     }
 
-    // Auto check for software updates from GitHub Releases on application boot
+    // Auto check for software updates from GitHub Releases on application boot (non-intrusive toast)
     gitHubUpdater.checkForUpdates().then(info => {
       setUpdateInfo(info);
-      if (info && info.hasUpdate) {
-        setIsUpdateModalOpen(true);
-      }
     });
 
     neonAuth.loadOciConfig().then(cfg => {
@@ -78,12 +92,20 @@ export const App: React.FC = () => {
 
       const unsubStatus = window.mcServerAPI.onServerStatusChanged(({ serverId, status }) => {
         setServers(prev => prev.map(s => s.id === serverId ? { ...s, status: status as any } : s));
-        setCurrentServer(prev => prev && prev.id === serverId ? { ...prev, status: status as any } : prev);
+        setCurrentServer(prev => {
+          const updated = prev && prev.id === serverId ? { ...prev, status: status as any } : prev;
+          if (updated && window.mcServerAPI?.updateDiscordRpc) {
+            window.mcServerAPI.updateDiscordRpc({
+              active: status === 'running',
+              details: `ObsiForge v2.0.0b // ${updated.name}`,
+              state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
+            }).catch(() => {});
+          }
+          return updated;
+        });
       });
 
-      const unsubStats = window.mcServerAPI.onResourceStats((s) => {
-        setStats(s);
-      });
+      const unsubStats = window.mcServerAPI.onResourceStats(() => {});
 
       const unsubDownload = window.mcServerAPI.onDownloadProgress((data) => {
         setDownloadState({
@@ -113,14 +135,12 @@ export const App: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const tabMap: Record<string, NavTab> = {
-        '1': 'console',
-        '2': 'metrics',
-        '3': 'addons',
-        '4': 'players',
-        '5': 'config',
-        '6': 'backups',
-        '7': 'cloud',
-        '8': 'watchdog'
+        '1': 'config',
+        '2': 'addons',
+        '3': 'players',
+        '4': 'backups',
+        '5': 'cloud',
+        '6': 'watchdog'
       };
       if (tabMap[e.key]) {
         setActiveTab(tabMap[e.key]);
@@ -133,9 +153,13 @@ export const App: React.FC = () => {
   // Actions
   const handleStartServer = async () => {
     if (!currentServer) return;
-    const res = await window.mcServerAPI.startServer(currentServer.id);
-    if (!res.success && res.message) {
-      alert(res.message);
+    try {
+      const res = await window.mcServerAPI.startServer(currentServer.id);
+      if (!res.success) {
+        notifyError(res.message || 'Failed to start server.');
+      }
+    } catch (err: any) {
+      notifyError(err.message || 'Unexpected error starting server.');
     }
   };
 
@@ -151,7 +175,12 @@ export const App: React.FC = () => {
 
   const handleKillServer = async () => {
     if (!currentServer) return;
-    if (confirm('FORCE KILL: This may corrupt unsaved world chunks. Are you sure?')) {
+    const ok = await customConfirm('Force killing may corrupt unsaved world chunks. Continue?', {
+      title: 'Force Kill Server',
+      confirmLabel: 'Force Kill',
+      danger: true
+    });
+    if (ok) {
       await window.mcServerAPI.killServer(currentServer.id);
     }
   };
@@ -162,6 +191,7 @@ export const App: React.FC = () => {
   };
 
   const handleCreateServer = async (config: any) => {
+    const starterMods: string[] = Array.isArray(config.starterMods) ? config.starterMods : [];
     const created = await window.mcServerAPI.createServer(config);
     setServers(prev => {
       const updated = [...prev, created];
@@ -170,13 +200,53 @@ export const App: React.FC = () => {
     });
     setCurrentServer(created);
     setIsManagingServer(true);
+    setActiveTab('config');
+
+    // Auto-install compatible starter mods/plugins from Modrinth if selected
+    if (starterMods.length > 0 && window.mcServerAPI?.installAddonFromUrl) {
+      const verMatch = (created.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/);
+      const cleanVer = verMatch ? verMatch[1] : '';
+      let installedCount = 0;
+      const failedMods: string[] = [];
+      for (const slug of starterMods) {
+        try {
+          const res = await fetch(`https://api.modrinth.com/v2/project/${slug}/version`);
+          const versions = await res.json();
+          if (!Array.isArray(versions)) {
+            failedMods.push(slug);
+            continue;
+          }
+          const match = versions.find((v: any) => {
+            const hasLoader =
+              v.loaders?.includes(created.engine) ||
+              (['paper', 'purpur'].includes(created.engine) && (v.loaders?.includes('spigot') || v.loaders?.includes('bukkit')));
+            const hasVersion = !cleanVer || v.game_versions?.includes(cleanVer);
+            return hasLoader && hasVersion && v.files?.[0]?.url;
+          }) || versions.find((v: any) => v.loaders?.includes(created.engine) && v.files?.[0]?.url);
+          if (match?.files?.[0]) {
+            const primary = match.files.find((f: any) => f.primary) || match.files[0];
+            await window.mcServerAPI.installAddonFromUrl(created.id, primary.url, primary.filename);
+            installedCount++;
+          } else {
+            failedMods.push(slug);
+          }
+        } catch {
+          failedMods.push(slug);
+        }
+      }
+      if (installedCount > 0) notifySuccess(`Installed ${installedCount} starter mod(s) for ${created.name}.`);
+      if (failedMods.length > 0) notifyError(`Could not install starter mod(s): ${failedMods.join(', ')}`);
+    }
   };
 
   const handleDeleteServer = async (serverId: string) => {
     const target = servers.find(s => s.id === serverId);
-    if (!confirm(`Are you sure you want to delete server "${target?.name || serverId}"? This will permanently delete the server directory and worlds.`)) {
-      return;
-    }
+    const ok = await customConfirm(`Delete server "${target?.name || serverId}" and all its world files permanently?`, {
+      title: 'Delete Server',
+      confirmLabel: 'Delete Server',
+      danger: true
+    });
+    if (!ok) return;
     try {
       await window.mcServerAPI.deleteServer(serverId);
     } catch (err) {
@@ -240,85 +310,141 @@ export const App: React.FC = () => {
             neonAuth.loadOciConfig().then(cfg => { if (cfg) setOciConfig(cfg); });
           }}
         />
-      </div>
+    </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: '#0a0a0a' }}>
-      {/* CRT Scanline Overlay Effect */}
-      <div className="crt-overlay" />
-
-      {/* Header Bar */}
-      <Header
+    <div style={{ display: 'flex', height: '100dvh', width: '100vw', overflow: 'hidden', background: 'var(--bg-main)' }}>
+      {/* Left Navigation Sidebar */}
+      <Navigation
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         servers={servers}
         currentServer={currentServer}
-        systemInfo={systemInfo}
-        currentUser={currentUser}
-        ociConfig={ociConfig}
         isManagingServer={isManagingServer}
         onBackToHub={() => setIsManagingServer(false)}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onOpenGlobalCloud={() => {
+          if (!currentServer && servers.length > 0) setCurrentServer(servers[0]);
+          setIsManagingServer(true);
+          setActiveTab('cloud');
+        }}
         onSelectServer={(s) => {
           setCurrentServer(s);
           setIsManagingServer(true);
+          setActiveTab('config');
           setLogs([]);
         }}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
-        onStartServer={handleStartServer}
-        onStopServer={handleStopServer}
-        onRestartServer={handleRestartServer}
-        onKillServer={handleKillServer}
-        onOpenFolder={handleOpenFolder}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+        onOpenAppSettings={() => setIsAppSettingsOpen(true)}
+        currentUser={currentUser}
+        ociConfig={ociConfig}
         hasUpdate={updateInfo?.hasUpdate}
       />
 
-      {/* Navigation Tab Bar - Only active when managing a selected server */}
-      {isManagingServer && (
-        <Navigation activeTab={activeTab} onSelectTab={setActiveTab} />
-      )}
+      {/* Right Workspace Column */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
+        <Header
+          servers={servers}
+          currentServer={currentServer}
+          systemInfo={systemInfo}
+          currentUser={currentUser}
+          ociConfig={ociConfig}
+          isManagingServer={isManagingServer}
+          onBackToHub={() => setIsManagingServer(false)}
+          onOpenAuthModal={() => setIsAuthModalOpen(true)}
+          onSelectServer={(s) => {
+            setCurrentServer(s);
+            setIsManagingServer(true);
+            setLogs([]);
+          }}
+          onOpenCreateModal={() => setIsCreateModalOpen(true)}
+          onStartServer={handleStartServer}
+          onStopServer={handleStopServer}
+          onRestartServer={handleRestartServer}
+          onKillServer={handleKillServer}
+          onOpenFolder={handleOpenFolder}
+          onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+          hasUpdate={updateInfo?.hasUpdate}
+        />
 
-      {/* Main Content Workspace Panes */}
-      <main style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-        {!isManagingServer ? (
+        {/* Server-Scoped Workspace Tabs (only when managing an actual created server) */}
+        {isManagingServer && currentServer && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '0 24px',
+            background: 'var(--bg-pane)',
+            borderBottom: '1px solid var(--border)',
+            overflowX: 'auto'
+          }}>
+            {([
+              { id: 'config', label: 'Settings & Console' },
+              { id: 'addons', label: 'Mods & Addons' },
+              { id: 'players', label: 'Players & Security' },
+              { id: 'backups', label: 'Backups & Google Drive' },
+              { id: 'cloud', label: 'Cloud & Network' },
+              { id: 'watchdog', label: 'Watchdog' }
+            ] as const).map(t => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  style={{
+                    padding: '10px 14px',
+                    border: 'none',
+                    borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
+                    background: 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--muted-text)',
+                    fontSize: '12.5px',
+                    fontWeight: active ? 600 : 400,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+    </div>
+        )}
+
+        {/* Main Content Workspace Panes */}
+        <main style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative', background: 'var(--bg-main)' }}>
+        {!isManagingServer || !currentServer ? (
           <ServersHubView
             servers={servers}
             ociConfig={ociConfig}
             onSelectServer={(s) => {
               setCurrentServer(s);
               setIsManagingServer(true);
+              setActiveTab('config');
               setLogs([]);
             }}
-            onOpenCreateModal={() => setIsCreateModalOpen(true)}
+            onOpenCreateModal={() => { setCreateInitialService('local'); setIsCreateModalOpen(true); }}
             onStartServer={async (id) => {
-              const res = await window.mcServerAPI.startServer(id);
-              if (!res.success && res.message) alert(res.message);
+              try {
+                const res = await window.mcServerAPI.startServer(id);
+                if (!res.success) notifyError(res.message || 'Failed to start server.');
+              } catch (err: any) {
+                notifyError(err.message || 'Failed to start server.');
+              }
             }}
             onStopServer={async (id) => {
               await window.mcServerAPI.stopServer(id);
             }}
             onDeleteServer={handleDeleteServer}
+            onOpenServiceSetup={(svc) => {
+              setCredentialsProvider(svc);
+            }}
           />
         ) : (
           <>
-            {activeTab === 'console' && (
-              <ConsoleView
-                server={currentServer}
-                logs={logs}
-                onSendCommand={handleSendCommand}
-                onClearLogs={() => setLogs([])}
-              />
-            )}
-
-            {activeTab === 'metrics' && (
-              <MetricsView
-                server={currentServer}
-                stats={stats}
-                systemInfo={systemInfo}
-              />
-            )}
-
             {activeTab === 'addons' && (
               <AddonsView server={currentServer} />
             )}
@@ -334,13 +460,20 @@ export const App: React.FC = () => {
             {activeTab === 'config' && (
               <ConfigView
                 server={currentServer}
+                logs={logs}
+                onSendCommand={handleSendCommand}
+                onClearLogs={() => setLogs([])}
                 onUpdateServerConfig={handleUpdateServerConfig}
                 onDeleteServer={handleDeleteServer}
               />
             )}
 
             {activeTab === 'backups' && (
-              <BackupsView server={currentServer} />
+              <BackupsView
+                server={currentServer}
+                googleDrivePath={appPrefs.googleDrivePath}
+                googleDriveWebhook={appPrefs.googleDriveWebhook}
+              />
             )}
 
             {activeTab === 'cloud' && (
@@ -359,13 +492,16 @@ export const App: React.FC = () => {
           </>
         )}
       </main>
+    </div>
 
       {/* Server Creation Modal */}
       <CreateServerModal
+        key={`${createInitialService}-${isCreateModalOpen}`}
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onCreate={handleCreateServer}
         maxCloudRam={ociConfig?.allocatedRamGb || 24}
+        initialHostService={createInitialService}
       />
 
       {/* Neon DB & User Authentication Modal / Settings */}
@@ -416,6 +552,132 @@ export const App: React.FC = () => {
           setUpdateInfo(info);
         }}
       />
+
+      {/* Custom ObsiForge Setup & Runtime Installer Wizard */}
+      <SetupWizardModal
+        isOpen={isSetupWizardOpen}
+        onClose={() => setIsSetupWizardOpen(false)}
+        onOpenCloudSetup={() => {
+          if (!currentServer && servers.length > 0) setCurrentServer(servers[0]);
+          setIsManagingServer(true);
+          setActiveTab('cloud');
+        }}
+        onOpenCreateServer={() => setIsCreateModalOpen(true)}
+      />
+
+      {/* App Settings (Theme, Typography, Google Drive) */}
+      <AppSettingsModal
+        isOpen={isAppSettingsOpen}
+        onClose={() => setIsAppSettingsOpen(false)}
+        prefs={appPrefs}
+        onSavePrefs={setAppPrefs}
+        onOpenSetupWizard={() => setIsSetupWizardOpen(true)}
+        onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+      />
+
+      {/* One-Time Provider Credentials Modal */}
+      <ProviderCredentialsModal
+        isOpen={Boolean(credentialsProvider)}
+        providerId={credentialsProvider || 'oci'}
+        onClose={() => setCredentialsProvider(null)}
+        onSaved={(cfg) => setOciConfig(cfg)}
+      />
+
+      {/* Non-Intrusive Update Notification Toast */}
+      {updateInfo?.hasUpdate && !dismissedUpdateToast && !isUpdateModalOpen && (
+        <div className="cli-pane" style={{
+          position: 'fixed',
+          bottom: '20px',
+          right: '20px',
+          zIndex: 9998,
+          width: '340px',
+          padding: '14px 16px',
+          boxShadow: 'var(--shadow-md)',
+          borderColor: 'var(--accent-border)',
+          gap: '10px'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+              Update v{updateInfo.latestVersion} available
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissedUpdateToast(true)}
+              style={{ background: 'none', border: 'none', color: 'var(--muted-text)', cursor: 'pointer', fontSize: '12px' }}
+            >
+              Dismiss
+            </button>
+    </div>
+          <div className="text-muted" style={{ fontSize: '12px' }}>
+            Installs silently in the background and relaunches automatically.
+    </div>
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+            <button type="button" className="cli-btn cli-btn-muted" style={{ padding: '5px 10px', fontSize: '11.5px' }} onClick={() => setIsUpdateModalOpen(true)}>
+              Release Notes
+            </button>
+            <button
+              type="button"
+              className="cli-btn"
+              style={{ padding: '5px 12px', fontSize: '11.5px' }}
+              onClick={() => {
+                if (updateInfo.downloadUrl && window.mcServerAPI?.downloadAndInstallUpdate) {
+                  window.mcServerAPI.downloadAndInstallUpdate(updateInfo.downloadUrl);
+                } else {
+                  setIsUpdateModalOpen(true);
+                }
+              }}
+            >
+              Update &amp; Restart
+            </button>
+    </div>
+    </div>
+      )}
+      {/* Custom Confirm / Prompt Dialog */}
+      <CustomDialogModal />
+
+      {/* Global Non-Blocking Error & Status Toasts */}
+      {toasts.length > 0 && (
+        <div style={{
+          position: 'fixed',
+          bottom: updateInfo?.hasUpdate && !dismissedUpdateToast ? '140px' : '20px',
+          right: '20px',
+          zIndex: 10010,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+          width: '340px',
+          maxWidth: '90vw'
+        }}>
+          {toasts.map(t => (
+            <div
+              key={t.id}
+              className="cli-pane"
+              style={{
+                padding: '10px 14px',
+                borderColor: t.type === 'error' ? 'rgba(239, 68, 68, 0.5)' : t.type === 'success' ? 'rgba(34, 197, 94, 0.5)' : 'var(--accent-border)',
+                background: 'var(--bg-pane)',
+                boxShadow: 'var(--shadow-md)',
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px'
+              }}
+            >
+              <span style={{ fontSize: '12px', color: t.type === 'error' ? 'var(--error)' : t.type === 'success' ? 'var(--primary)' : 'var(--text-primary)' }}>
+                {t.message}
+              </span>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                style={{ background: 'none', border: 'none', color: 'var(--muted-text)', cursor: 'pointer', fontSize: '12px', flexShrink: 0 }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

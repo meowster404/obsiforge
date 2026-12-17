@@ -97,9 +97,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
         maxHeight: '90vh',
         display: 'flex',
         flexDirection: 'column',
-        background: '#071007',
-        border: '1px solid var(--primary)',
-        boxShadow: '0 0 30px rgba(51, 255, 0, 0.15)'
+        boxShadow: 'var(--shadow-md)'
       }}>
         {/* Modal Header */}
         <div className="cli-pane-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

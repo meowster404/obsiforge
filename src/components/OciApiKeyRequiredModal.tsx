@@ -19,36 +19,27 @@ export const OciApiKeyRequiredModal: React.FC<OciApiKeyRequiredModalProps> = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      background: 'rgba(0, 0, 0, 0.88)',
+      background: 'rgba(6, 7, 10, 0.82)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 99999,
       padding: '20px'
     }}>
-      <div className="crt-overlay" />
       <div className="cli-pane" style={{
         width: '100%',
-        maxWidth: '560px',
-        background: '#090d09',
-        border: '1px solid var(--secondary)',
-        boxShadow: '0 0 35px rgba(255, 176, 0, 0.25)',
+        maxWidth: '540px',
+        boxShadow: 'var(--shadow-md)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden'
       }}>
         {/* Header */}
-        <div className="cli-pane-header" style={{
-          background: 'rgba(255, 176, 0, 0.12)',
-          borderBottom: '1px solid var(--secondary)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center'
-        }}>
+        <div className="cli-pane-header" style={{ padding: '12px 16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--secondary)' }}>
-            <Key size={16} />
-            <span style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.08em' }}>
-              SECURITY NOTICE // ORACLE CLOUD API KEY REQUIRED
+            <Key size={15} />
+            <span style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-primary)' }}>
+              Oracle Cloud API Key Required
             </span>
           </div>
           <button
@@ -99,7 +90,7 @@ export const OciApiKeyRequiredModal: React.FC<OciApiKeyRequiredModalProps> = ({
               style={{ padding: '8px 16px', fontSize: '11px' }}
               onClick={onClose}
             >
-              [ DISMISS FOR NOW ]
+              Dismiss
             </button>
 
             {onConfigureKeys && (
@@ -112,7 +103,7 @@ export const OciApiKeyRequiredModal: React.FC<OciApiKeyRequiredModalProps> = ({
                 }}
               >
                 <Settings size={13} />
-                <span>[ CONFIGURE API KEYS IN SETTINGS ]</span>
+                <span>Configure API Keys in Settings</span>
               </button>
             )}
           </div>

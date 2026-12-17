@@ -1,8 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ServerConfig } from '../types/electron';
 import { OciGuiConfig, cleanMinecraftAddress } from '../services/neonAuth';
-import { Plus, Play, Square, Terminal, Server, Trash2, Globe, Copy, Check } from 'lucide-react';
-import { MINI_ASCII_BANNER } from '../utils/ascii';
+import {
+  Plus,
+  Play,
+  Square,
+  Trash2,
+  Copy,
+  Check,
+  Search,
+  Server,
+  Cloud,
+  Sparkles,
+  ArrowRight
+} from 'lucide-react';
+import { ProviderIcon } from './ProviderIcons';
 
 interface ServersHubViewProps {
   servers: ServerConfig[];
@@ -12,7 +24,20 @@ interface ServersHubViewProps {
   onStartServer: (serverId: string) => void;
   onStopServer: (serverId: string) => void;
   onDeleteServer: (serverId: string) => void;
+  onOpenServiceSetup?: (service: string) => void;
 }
+
+type FilterKey = 'all' | 'online' | 'cloud' | 'aternos' | 'tailscale' | 'local';
+
+const SERVICE_META: Record<string, { label: string; color: string; bg: string }> = {
+  oci: { label: 'Oracle OCI', color: '#F80000', bg: 'rgba(248, 0, 0, 0.10)' },
+  aws: { label: 'AWS EC2', color: '#FF9900', bg: 'rgba(255, 153, 0, 0.12)' },
+  gcp: { label: 'Google GCP', color: '#4285F4', bg: 'rgba(66, 133, 244, 0.12)' },
+  azure: { label: 'Azure VM', color: '#0078D4', bg: 'rgba(0, 120, 212, 0.14)' },
+  aternos: { label: 'Aternos Wake', color: '#2B87D3', bg: 'rgba(43, 135, 211, 0.14)' },
+  tailscale: { label: 'Tailscale', color: '#B58CFF', bg: 'rgba(181, 140, 255, 0.12)' },
+  local: { label: 'Local Host', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.12)' }
+};
 
 export const ServersHubView: React.FC<ServersHubViewProps> = ({
   servers,
@@ -21,9 +46,12 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
   onOpenCreateModal,
   onStartServer,
   onStopServer,
-  onDeleteServer
+  onDeleteServer,
+  onOpenServiceSetup
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<FilterKey>('all');
 
   const getMinecraftAddress = (server: ServerConfig) => {
     if (server.tunnelAddress) {
@@ -42,203 +70,342 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
     setCopiedId(serverId);
     setTimeout(() => setCopiedId(null), 2000);
   };
-  return (
-    <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: '#0a0a0a', gap: '16px', overflowY: 'auto' }}>
-      {/* Banner */}
-      <pre style={{ color: 'var(--muted-text)', fontSize: '11px', margin: 0, overflowX: 'auto', userSelect: 'none' }}>
-        {MINI_ASCII_BANNER}
-      </pre>
 
-      {/* Top Action Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
-        <div>
-          <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--primary)', letterSpacing: '0.1em' }}>
-            &gt; CLUSTER NODES &amp; SERVERS DIRECTORY
+  const filteredServers = useMemo(() => {
+    return servers.filter(s => {
+      const svc = (s.hostService || 'local').toLowerCase();
+      if (activeFilter === 'online' && s.status !== 'running') return false;
+      if (activeFilter === 'cloud' && !['oci', 'aws', 'gcp', 'azure'].includes(svc)) return false;
+      if (activeFilter === 'aternos' && svc !== 'aternos') return false;
+      if (activeFilter === 'tailscale' && svc !== 'tailscale') return false;
+      if (activeFilter === 'local' && svc !== 'local') return false;
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.engine.toLowerCase().includes(q) ||
+          s.mcVersion.toLowerCase().includes(q) ||
+          svc.includes(q) ||
+          String(s.port).includes(q)
+        );
+      }
+      return true;
+    });
+  }, [servers, activeFilter, searchQuery]);
+
+  const providersOverview = [
+    { id: 'oci', name: 'Oracle Cloud (OCI)', desc: 'Always-Free Ampere A1 ARM & 1-Click REST Launch', badge: '24/7 Cloud' },
+    { id: 'aws', name: 'AWS EC2', desc: 'Elastic Compute instances with automated Security Group CLI', badge: 'Cloud VM' },
+    { id: 'gcp', name: 'Google Cloud (GCP)', desc: 'Compute Engine VMs with VPC firewall rules', badge: 'Cloud VM' },
+    { id: 'azure', name: 'Microsoft Azure', desc: 'Azure VMs with NSG inbound port rules', badge: 'Cloud VM' },
+    { id: 'tailscale', name: 'Tailscale Mesh VPN', desc: 'Zero-port-forward encrypted WireGuard Tailnet', badge: 'Mesh VPN' },
+    { id: 'aternos', name: 'Aternos Auto-Wake', desc: 'Automatically wakes your Aternos instance on player join', badge: 'Wake Proxy' }
+  ];
+
+  return (
+    <div style={{
+      padding: '24px 32px',
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      flex: 1,
+      background: 'var(--bg-main)',
+      gap: '22px',
+      overflowY: 'auto'
+    }}>
+      <div style={{ maxWidth: '1280px', width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        {/* Search & Primary CTA Row (matching reference UI) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: '1 1 320px', maxWidth: '460px' }}>
+              <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted-text)' }} />
+              <input
+                type="text"
+                className="cli-input"
+                style={{ paddingLeft: '36px', borderRadius: '8px', height: '38px' }}
+                placeholder="Search servers, engines, ports, or hosting services..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <button className="cli-btn" style={{ height: '38px', padding: '0 16px', fontSize: '13px' }} onClick={onOpenCreateModal}>
+              <Plus size={15} /> New Server
+            </button>
           </div>
-          <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px' }}>
-            Select an existing Minecraft server to manage its console, mods, and telemetry, or initiate a new server instance.
+
+          {/* Filter Pills Row */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {([
+              { id: 'all', label: 'All Nodes', icon: <Sparkles size={12} color="var(--amethyst)" /> },
+              { id: 'online', label: 'Online', icon: <span style={{ width: '6px', height: '6px', borderRadius: '999px', background: 'var(--primary)' }} /> },
+              { id: 'cloud', label: 'Cloud VMs', icon: <Cloud size={12} color="var(--cyan)" /> },
+              { id: 'aternos', label: 'Aternos Wake', icon: <ProviderIcon provider="aternos" size={13} /> },
+              { id: 'tailscale', label: 'Tailscale', icon: <ProviderIcon provider="tailscale" size={13} /> },
+              { id: 'local', label: 'Local', icon: <ProviderIcon provider="local" size={13} /> }
+            ] as const).map(pill => (
+              <button
+                key={pill.id}
+                type="button"
+                className={`pill-chip ${activeFilter === pill.id ? 'active' : ''}`}
+                onClick={() => setActiveFilter(pill.id)}
+              >
+                {pill.icon}
+                <span>{pill.label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
-        <button className="cli-btn" style={{ fontWeight: 800, padding: '8px 16px' }} onClick={onOpenCreateModal}>
-          <Plus size={14} /> [ + CREATE NEW MINECRAFT SERVER ]
-        </button>
-      </div>
-
-      {/* Server Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '16px' }}>
-        {servers.map((s) => {
-          const isOnline = s.status === 'running';
-          const isStarting = s.status === 'starting';
-
-          return (
-            <div
-              key={s.id}
-              className="cli-pane"
-              style={{
-                border: isOnline ? '1px solid var(--primary)' : '1px solid var(--border)',
-                background: isOnline ? '#071507' : '#0a0f0a',
-                transition: 'border-color 0.2s'
-              }}
-            >
-              {/* Card Header */}
-              <div className="cli-pane-header" style={{ background: isOnline ? '#0c220c' : '#081208' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Server size={14} color={isOnline ? 'var(--primary)' : 'var(--muted-text)'} />
-                  <span style={{ fontWeight: 800, fontSize: '13px' }}>{s.name}</span>
-                </span>
-
-                {isOnline ? (
-                  <span className="status-badge status-online">● ONLINE</span>
-                ) : isStarting ? (
-                  <span className="status-badge status-starting">▲ STARTING</span>
-                ) : (
-                  <span className="status-badge status-stopped">■ STOPPED</span>
-                )}
-              </div>
-
-              {/* Card Content */}
-              <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '11px' }}>
-                  <div>
-                    <span className="text-muted">ENGINE: </span>
-                    <strong className="text-primary">{s.engine.toUpperCase()}</strong>
-                  </div>
-                  <div>
-                    <span className="text-muted">MC VERSION: </span>
-                    <strong className="text-amber">{s.mcVersion}</strong>
-                  </div>
-                  <div>
-                    <span className="text-muted">NETWORK PORT: </span>
-                    <span className="text-cyan">:{s.port}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted">CLIENT ACCESS: </span>
-                    <span style={{ color: !s.onlineMode ? 'var(--secondary)' : 'var(--primary)' }}>
-                      {!s.onlineMode ? '[CRACKED OK]' : '[PREMIUM ONLY]'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted">MEMORY: </span>
-                    <span>-Xms{s.minRam}G -Xmx{s.maxRam}G</span>
-                  </div>
-                  <div>
-                    <span className="text-muted">WATCHDOG: </span>
-                    <span style={{ color: s.autoRestart ? 'var(--primary)' : 'var(--muted-text)' }}>
-                      {s.autoRestart ? '[ACTIVE]' : '[OFF]'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Minecraft Java Client Direct Connect Address */}
-                <div style={{
-                  background: 'rgba(0, 229, 255, 0.05)',
-                  border: '1px solid rgba(0, 229, 255, 0.25)',
-                  padding: '6px 10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  borderRadius: '2px',
-                  marginTop: '4px'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--cyan)' }}>
-                    <Globe size={13} />
-                    <span>JAVA IP: <strong>{getMinecraftAddress(s)}</strong></span>
-                  </div>
-                  <button
-                    className="cli-btn"
-                    style={{
-                      padding: '2px 8px',
-                      fontSize: '10px',
-                      borderColor: copiedId === s.id ? 'var(--primary)' : 'var(--cyan)',
-                      color: copiedId === s.id ? 'var(--primary)' : 'var(--cyan)',
-                      fontWeight: 700
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCopy(s.id, getMinecraftAddress(s));
-                    }}
-                    title="Copy Minecraft Java Direct Connect IP Address"
-                  >
-                    {copiedId === s.id ? <Check size={11} /> : <Copy size={11} />}
-                    <span>{copiedId === s.id ? '[ COPIED ]' : '[ COPY IP ]'}</span>
-                  </button>
-                </div>
-
-                {/* Action Buttons */}
-                <div style={{ display: 'flex', gap: '8px', borderTop: '1px dashed #143314', paddingTop: '10px', marginTop: '4px' }}>
-                  <button
-                    className="cli-btn"
-                    style={{ flex: 1, justifyContent: 'center', fontWeight: 800 }}
-                    onClick={() => onSelectServer(s)}
-                  >
-                    <Terminal size={13} /> [ MANAGE SERVER -&gt; ]
-                  </button>
-
-                  {!isOnline ? (
-                    <button
-                      className="cli-btn cli-btn-secondary"
-                      style={{ padding: '4px 10px' }}
-                      onClick={(e) => { e.stopPropagation(); onStartServer(s.id); }}
-                      title="Quick Start"
-                    >
-                      <Play size={13} /> [ START ]
-                    </button>
-                  ) : (
-                    <button
-                      className="cli-btn cli-btn-danger"
-                      style={{ padding: '4px 10px' }}
-                      onClick={(e) => { e.stopPropagation(); onStopServer(s.id); }}
-                      title="Quick Stop"
-                    >
-                      <Square size={13} /> [ STOP ]
-                    </button>
-                  )}
-
-                  <button
-                    className="cli-btn cli-btn-danger"
-                    style={{ padding: '4px 8px' }}
-                    onClick={(e) => { e.stopPropagation(); onDeleteServer(s.id); }}
-                    title="Delete Node"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Blank Create New Server Card */}
-        <div
-          onClick={onOpenCreateModal}
-          style={{
-            border: '2px dashed var(--border)',
-            padding: '30px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            background: 'rgba(51, 255, 0, 0.02)',
-            minHeight: '180px',
-            transition: 'border-color 0.2s, background 0.2s'
-          }}
-          onMouseEnter={(e) => {
-            (e.currentTarget as HTMLElement).style.borderColor = 'var(--primary)';
-            (e.currentTarget as HTMLElement).style.background = 'rgba(51, 255, 0, 0.06)';
-          }}
-          onMouseLeave={(e) => {
-            (e.currentTarget as HTMLElement).style.borderColor = 'var(--border)';
-            (e.currentTarget as HTMLElement).style.background = 'rgba(51, 255, 0, 0.02)';
-          }}
-        >
-          <Plus size={28} color="var(--primary)" style={{ marginBottom: '8px' }} />
-          <div style={{ fontWeight: 800, fontSize: '13px', color: 'var(--primary)' }}>
-            [ + CREATE NEW MINECRAFT SERVER ]
+        {/* Section 1: SERVER FLEET TABLE */}
+        <div>
+          <div style={{ marginBottom: '12px' }}>
+            <h2 style={{ fontSize: '13px', fontWeight: 700, letterSpacing: '0.06em', color: 'var(--text-primary)', textTransform: 'uppercase' }}>
+              Server Fleet
+            </h2>
+            <p className="text-muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+              Active Minecraft instances, hosting services, and live join addresses.
+            </p>
           </div>
-          <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px', textAlign: 'center' }}>
-            One-click installer for Paper, Fabric, Purpur, Vanilla &amp; Forge
+
+          <div className="cli-pane">
+            <div style={{ overflowX: 'auto' }}>
+              <table className="cli-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '56px' }}>Service</th>
+                    <th>Server</th>
+                    <th>Action</th>
+                    <th>Resources</th>
+                    <th>Host &amp; Address</th>
+                    <th>Mode</th>
+                    <th style={{ textAlign: 'right' }}>Manage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredServers.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: '40px 16px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                          <div style={{
+                            width: '40px',
+                            height: '40px',
+                            borderRadius: '999px',
+                            background: 'var(--amethyst-soft)',
+                            border: '1px solid var(--amethyst-border)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: 'var(--amethyst)'
+                          }}>
+                            <Server size={18} />
+                          </div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                            {servers.length === 0 ? 'No Minecraft servers yet' : 'No servers match your filter'}
+                          </div>
+                          <div className="text-muted" style={{ fontSize: '12px' }}>
+                            {servers.length === 0
+                              ? 'Create your first local, cloud, Tailscale, or Aternos server node.'
+                              : 'Try clearing your search or switching filter pills.'}
+                          </div>
+                          {servers.length === 0 && (
+                            <button className="cli-btn" style={{ marginTop: '4px' }} onClick={onOpenCreateModal}>
+                              <Plus size={14} /> Create First Server
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredServers.map((s) => {
+                      const isOnline = s.status === 'running';
+                      const isStarting = s.status === 'starting';
+                      const svcKey = (s.hostService || 'local').toLowerCase();
+                      const svc = SERVICE_META[svcKey] || SERVICE_META.local;
+                      const address = getMinecraftAddress(s);
+
+                      return (
+                        <tr key={s.id} style={{ cursor: 'pointer' }} onClick={() => onSelectServer(s)}>
+                          <td>
+                            <div
+                              title={svc.label}
+                              style={{
+                                width: '30px',
+                                height: '30px',
+                                borderRadius: '999px',
+                                background: svc.bg,
+                                border: `1px solid ${svc.color}44`,
+                                color: svc.color,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                              }}
+                            >
+                              <ProviderIcon provider={svcKey} size={16} />
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.name}</div>
+                            <div className="text-muted" style={{ fontSize: '11px' }}>
+                              {s.engine.toUpperCase()} · {s.mcVersion} {!s.onlineMode ? '· Cracked' : ''}
+                            </div>
+                          </td>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            {isOnline ? (
+                              <button
+                                type="button"
+                                className="cli-btn cli-btn-danger"
+                                style={{ padding: '4px 10px', fontSize: '11px', borderRadius: '999px' }}
+                                onClick={() => onStopServer(s.id)}
+                              >
+                                <Square size={10} /> Stop
+                              </button>
+                            ) : isStarting ? (
+                              <span className="status-badge status-starting">Starting</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="cli-btn cli-btn-success"
+                                style={{ padding: '4px 10px', fontSize: '11px', borderRadius: '999px' }}
+                                onClick={() => onStartServer(s.id)}
+                              >
+                                <Play size={10} /> Start
+                              </button>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{s.maxRam} GB RAM</div>
+                            <div className="text-muted" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)' }}>Port :{s.port}</div>
+                          </td>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span style={{ width: '7px', height: '7px', borderRadius: '999px', background: isOnline ? 'var(--primary)' : '#4b5563' }} />
+                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}>{address}</span>
+                              <button
+                                type="button"
+                                className="cli-btn cli-btn-muted"
+                                style={{ padding: '2px 6px', fontSize: '10px' }}
+                                onClick={() => handleCopy(s.id, address)}
+                                aria-label="Copy address"
+                              >
+                                {copiedId === s.id ? <Check size={11} color="var(--primary)" /> : <Copy size={11} />}
+                              </button>
+                            </div>
+                            <div className="text-muted" style={{ fontSize: '11px' }}>{svc.label}</div>
+                          </td>
+                          <td>
+                            <span style={{ color: s.hardcore ? 'var(--error)' : 'var(--text-primary)', fontWeight: 500 }}>
+                              {s.hardcore ? 'Hardcore' : (s.gamemode || 'survival').charAt(0).toUpperCase() + (s.gamemode || 'survival').slice(1)}
+                            </span>
+                            <div className="text-muted" style={{ fontSize: '11px' }}>
+                              {s.autoRestart ? 'Watchdog On' : 'Manual'}
+                            </div>
+                          </td>
+                          <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className="cli-btn cli-btn-muted"
+                                style={{ padding: '5px 10px', fontSize: '11px' }}
+                                onClick={() => onSelectServer(s)}
+                              >
+                                Open <ArrowRight size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cli-btn cli-btn-danger"
+                                style={{ padding: '5px 8px' }}
+                                aria-label={`Delete ${s.name}`}
+                                onClick={() => onDeleteServer(s.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 2: HOSTING SERVICES & INFRASTRUCTURE */}
+        <div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '12px' }}>
+            <div>
+              <h2 style={{ fontSize: '13px', fontWeight: 700, letterSpacing: '0.06em', color: 'var(--text-primary)', textTransform: 'uppercase' }}>
+                Hosting Services &amp; Infrastructure
+              </h2>
+              <p className="text-muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                Configure multi-cloud hosts, Tailscale mesh tunnels, and Aternos Wake-on-Join proxies.
+              </p>
+            </div>
+          </div>
+
+          <div className="cli-pane">
+            <div style={{ overflowX: 'auto' }}>
+              <table className="cli-table">
+                <thead>
+                  <tr>
+                    <th>Provider</th>
+                    <th>Capabilities</th>
+                    <th>Active Nodes</th>
+                    <th>Type</th>
+                    <th style={{ textAlign: 'right' }}>Setup</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {providersOverview.map(p => {
+                    const meta = SERVICE_META[p.id];
+                    const count = servers.filter(s => (s.hostService || 'local') === p.id).length;
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div style={{
+                              width: '28px',
+                              height: '28px',
+                              borderRadius: '999px',
+                              background: meta.bg,
+                              color: meta.color,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
+                            }}>
+                              <ProviderIcon provider={p.id} size={16} />
+                            </div>
+                            <span style={{ fontWeight: 600 }}>{p.name}</span>
+                          </div>
+                        </td>
+                        <td className="text-muted">{p.desc}</td>
+                        <td>
+                          <span style={{ color: count > 0 ? 'var(--primary)' : 'var(--muted-text)', fontWeight: 600 }}>
+                            {count} {count === 1 ? 'node' : 'nodes'}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="status-badge status-stopped">{p.badge}</span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="cli-btn cli-btn-muted"
+                            style={{ padding: '4px 10px', fontSize: '11px' }}
+                            onClick={() => onOpenServiceSetup ? onOpenServiceSetup(p.id) : onOpenCreateModal()}
+                          >
+                            Configure <ArrowRight size={11} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>

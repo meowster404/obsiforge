@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="Obsiforge logo">
+  <title>Obsiforge</title>
+  <g fill="none" stroke="#B58CFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M100 20 L169 60 V140 L100 180 L31 140 V60 Z"/>
+    <path d="M31 60 L100 100 L169 60"/>
+    <path d="M100 100 V180"/>
+  </g>
+  <path d="M100 38 L138 60 L100 82 L62 60 Z" fill="#FF7A1A"/>
+</svg>
