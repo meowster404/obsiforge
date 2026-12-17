@@ -12,26 +12,44 @@ Thank you for your interest in contributing to **ObsiForge**! Whether you're fix
 
 ---
 
+## 🔀 Fork & Branch Workflow
+
+1. **Fork the repository** on GitHub (`meowster404/obsiforge`), then clone **your fork**:
+   ```bash
+   git clone https://github.com/<your-username>/obsiforge.git
+   cd obsiforge
+   git remote add upstream https://github.com/meowster404/obsiforge.git
+   ```
+
+2. **Keep your fork synced with `upstream/main`**:
+   ```bash
+   git fetch upstream
+   git checkout main
+   git rebase upstream/main
+   ```
+
+3. **Use standard branch prefixes**:
+   - `feature/<short-name>` — new features or integrations
+   - `fix/<short-name>` — bug fixes
+   - `docs/<short-name>` — documentation updates
+   - `ci/<short-name>` — GitHub Actions, build, or test tooling
+
+---
+
 ## 🚀 Local Development Setup
 
-1. **Fork & Clone**
+1. **Install exact dependencies** (using `npm ci` for reproducible lockfile builds):
    ```bash
-   git clone https://github.com/meowster404/obsiforge.git
-   cd obsiforge
+   npm ci
    ```
 
-2. **Install Dependencies**
-   ```bash
-   npm install
-   ```
-
-3. **Configure Environment**
+2. **Configure environment variables**:
    ```bash
    cp .env.example .env
    ```
-   Fill in your Neon PostgreSQL connection string (`VITE_NEON_DATABASE_URL`) and optional keys (such as `VITE_CURSEFORGE_API_KEY`). **Never commit `.env` or real credentials.**
+   Fill in your Neon PostgreSQL connection string (`VITE_NEON_DATABASE_URL`) and optional keys (such as `VITE_CURSEFORGE_API_KEY`).
 
-4. **Run in Development**
+3. **Run locally**:
    ```bash
    # Start Vite + Electron desktop app together:
    npm run dev
@@ -42,41 +60,41 @@ Thank you for your interest in contributing to **ObsiForge**! Whether you're fix
 
 ---
 
-## ✅ Code Quality & Verification
+## ✅ Testing, Lint & Verification
 
-Before opening a Pull Request, ensure TypeScript, Vite, and `oxlint` pass with zero errors and zero warnings:
+Before opening a Pull Request, verify that tests, lint, TypeScript, and production build all pass:
 
 ```bash
-npm run build
+npm test
 npx oxlint src
+npm run build
 ```
 
-### Guidelines
-- Follow the existing CSS token system in `src/index.css` (`--bg-main`, `--bg-pane`, `--accent`, `--amethyst`, `--border`) — avoid hardcoded hex colors or native `alert()`/`confirm()`/`prompt()` dialogs (use `notifyError`/`notifySuccess` in `src/utils/toast.ts` and `customConfirm`/`customPrompt` in `src/utils/dialog.ts`).
-- Keep Electron IPC handlers in `electron/main.cjs` sanitized with `sanitizeId` and `resolveSafePath`.
+### Pull Request Rules
+- Target the `main` branch.
+- Ensure all required CI checks (`Build and Lint`, `CodeQL`) pass.
+- Fill out `.github/PULL_REQUEST_TEMPLATE.md` completely.
+
+### UI & Security Guidelines
+- **Design consistency:** Use the CSS tokens in `src/index.css` (`--bg-main`, `--bg-pane`, `--accent`, `--amethyst`, `--border`) and attach before/after screenshots for UI changes.
+- **No native dialogs:** Use `notifyError`/`notifySuccess` (`src/utils/toast.ts`) and `customConfirm`/`customPrompt` (`src/utils/dialog.ts`) instead of `alert()`/`confirm()`/`prompt()`.
+- **Security:** Never commit `.env`, `.pem`, `.key`, or credentials. Keep Electron IPC filesystem paths guarded by `sanitizeId` and `resolveSafePath` in `electron/main.cjs`.
 - Check [TODO.md](TODO.md) for planned v2.1.0 performance and hosting tasks.
 
 ---
 
 ## 📦 Packaging Installers
 
-- **Windows (`.exe` NSIS):**
-  ```bash
-  npm run dist:win
-  ```
-- **macOS (`.dmg` & `.zip` for Intel `x64` & Apple Silicon `arm64`, run on macOS):**
-  ```bash
-  npm run dist:mac
-  ```
+- **Windows (`.exe` NSIS):** `npm run dist:win`
+- **macOS (`.dmg` & `.zip` for Intel `x64` & Apple Silicon `arm64`, run on macOS):** `npm run dist:mac`
 
 ---
 
-## 📝 Pull Request & Commit Format
+## 📝 Commit Format
 
 Use [Conventional Commits](https://www.conventionalcommits.org/):
 - `feat: ...` for new features
 - `fix: ...` for bug fixes
 - `refactor: ...` for code cleanup without behavior changes
 - `docs: ...` for documentation updates
-
-Include a brief summary of what changed, how you tested it, and screenshots for UI updates.
+- `ci: ...` for CI/CD and workflow changes
