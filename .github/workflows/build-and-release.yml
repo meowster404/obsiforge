@@ -60,7 +60,7 @@ jobs:
           exit 1
 
       - name: Upload Installer Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ObsiForge-Windows-Installer
           path: release/*.exe
@@ -100,7 +100,7 @@ jobs:
         run: npx electron-builder --mac --x64 --arm64
 
       - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ObsiForge-macOS-Installer
           path: |
