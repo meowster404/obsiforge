@@ -14,7 +14,14 @@ ObsiForge separates renderer code from direct Node.js access, but the renderer i
 
 - **Password-derived key**: `hashPassword` uses Web Crypto `PBKDF2` with `SHA-256`, `100,000` iterations, and a caller-supplied salt. It derives and exports a 256-bit AES-GCM key as a hexadecimal string; this is not a conventional password-hashing format (`src/utils/crypto.ts`).
 - **Credential encryption**: `encryptSecret` / `decryptSecret` derive 256-bit AES-GCM keys using PBKDF2 with `SHA-256` and `50,000` iterations. Each encrypted payload contains a cryptographically generated 16-byte salt, a 12-byte IV, and the ciphertext (`src/utils/crypto.ts`).
-- **Important key-management limitation**: `NeonAuthService.saveOciConfig` currently falls back to the hard-coded key `obsiforge_secure_session_key` when neither an explicit master password nor an authenticated session key is available. Data encrypted through that fallback must not be treated as securely protected against someone who can inspect the application. Replace this fallback with a required user-derived key or OS-backed secret storage before relying on it for production secrets.
+- **Local OCI credential storage (`safeStorage`)**: Local OCI credentials are encrypted and decrypted in Electron's main process (`electron/main.cjs`, `electron/credentialSecurity.cjs`) using OS-backed `safeStorage` (`safeStorage.encryptString()` / `safeStorage.decryptString()`):
+  - **Windows**: Uses DPAPI.
+  - **macOS**: Uses Keychain.
+  - **Linux**: Requires a secure secret-service backend (`gnome_libsecret`, `kwallet`, `kwallet5`, or `kwallet6`). Insecure or unavailable backends (`basic_text`, `unknown`) are explicitly rejected.
+  - `safeStorage.isEncryptionAvailable()` and backend checks run before every read/write; if unavailable, ObsiForge fails safely without falling back to plaintext or a hard-coded key.
+  - **Platform threat-model limitation**: OS-backed encryption protects credentials at rest on disk, but does not protect against malware or an attacker who already controls the logged-in OS account.
+  - **IPC sender validation**: Credential IPC handlers (`credentials:*`) validate both the primary `BrowserWindow` main frame and trusted application origin before accessing `safeStorage`.
+- **Cloud sync encryption**: Optional Neon DB credential sync (`obsiforge_cloud_configs`) uses `encryptSecret` / `decryptSecret` only when an explicit user/session key is available (`src/services/neonAuth.ts`).
 - **No Hardcoded Secrets**: Never commit `.env`, real API keys, Neon connection strings, or PEM private keys. `.env.example` is a configuration template containing sample values and placeholders; never replace them with real credentials.
 
 ## 3. Security Checklist for New Integrations

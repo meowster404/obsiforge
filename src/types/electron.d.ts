@@ -176,6 +176,11 @@ export interface McServerAPI {
   forwardPortUpnp: (port: number) => Promise<{ success: boolean; message?: string }>;
   updateDiscordRpc: (payload: { details: string; state: string; active: boolean }) => Promise<{ success: boolean; message?: string }>;
 
+  // OS-Backed Credential Storage (safeStorage)
+  isSecureStorageAvailable: () => Promise<boolean>;
+  saveOciCredentials: (config: Record<string, unknown>) => Promise<{ success: boolean; error?: string }>;
+  loadOciCredentials: () => Promise<{ success: boolean; config?: Record<string, unknown> | null; error?: string }>;
+
   onServerLog: (callback: (data: ServerLog) => void) => () => void;
   onServerStatusChanged: (callback: (data: { serverId: string; status: string }) => void) => () => void;
   onResourceStats: (callback: (data: ResourceStats) => void) => () => void;

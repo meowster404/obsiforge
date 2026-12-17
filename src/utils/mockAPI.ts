@@ -256,6 +256,9 @@ export function initializeMockAPIIfNeeded() {
       launchOciInstance: async () => ({ success: true, instanceId: 'ocid1.instance.mock' }),
       forwardPortUpnp: async (port) => ({ success: true, message: `UPnP mapped port ${port} (mock)` }),
       updateDiscordRpc: async () => ({ success: true }),
+      isSecureStorageAvailable: async () => false,
+      saveOciCredentials: async () => ({ success: false, error: 'OS-backed encryption is unavailable in browser preview mode.' }),
+      loadOciCredentials: async () => ({ success: false, error: 'OS-backed encryption is unavailable in browser preview mode.' }),
 
       onServerLog: (cb) => { logListeners.push(cb); return () => { logListeners = logListeners.filter(l => l !== cb); }; },
       onServerStatusChanged: (cb) => { statusListeners.push(cb); return () => { statusListeners = statusListeners.filter(l => l !== cb); }; },

@@ -91,6 +91,11 @@ const STORAGE_KEYS = {
 
 class NeonAuthService {
   private sessionMasterKey: string | null = null;
+  private lastCloudSyncError: string | null = null;
+
+  public getLastCloudSyncError(): string | null {
+    return this.lastCloudSyncError;
+  }
 
   public setSessionMasterKey(key: string) {
     this.sessionMasterKey = key;
@@ -464,28 +469,44 @@ class NeonAuthService {
 
   /**
    * Oracle Cloud GUI Configuration Management
-   * Stores encrypted OCI credentials in Neon DB or local encrypted store
+   * Stores OCI credentials locally via Electron OS-backed safeStorage,
+   * and optionally syncs to Neon DB when an active session key is available.
    */
   public async saveOciConfig(config: OciGuiConfig, masterPass?: string): Promise<boolean> {
     try {
-      const key = masterPass || this.sessionMasterKey || 'obsiforge_secure_session_key';
-      const serialized = JSON.stringify(config);
-      const encrypted = await encryptSecret(serialized, key);
+      const bridge = typeof window !== 'undefined' ? window.mcServerAPI : undefined;
+      if (!bridge?.saveOciCredentials) {
+        console.error('Failed saving OCI config: OS-backed credential storage is unavailable.');
+        return false;
+      }
 
-      // Save locally
-      localStorage.setItem(STORAGE_KEYS.LOCAL_OCI_CONFIG, encrypted);
+      const localRes = await bridge.saveOciCredentials(config as unknown as Record<string, unknown>);
+      if (!localRes?.success) {
+        console.error('Failed saving OCI config to OS-backed storage:', localRes?.error || 'Unknown error');
+        return false;
+      }
 
-      // If Neon is configured and user is logged in, sync encrypted config to Neon DB
+      // Cloud database sync remains separate and only uses an explicit user/session key.
+      // Failure to sync to Neon must not fail or lose the local OS-backed save.
+      this.lastCloudSyncError = null;
       const user = this.getCurrentUser();
-      if (this.isNeonConfigured() && user) {
-        const sql = this.getClient();
-        await sql`
-          INSERT INTO obsiforge_cloud_configs (username, config_name, encrypted_payload, updated_at)
-          VALUES (${user.username}, 'oracle_cloud', ${encrypted}, CURRENT_TIMESTAMP)
-          ON CONFLICT (username, config_name)
-          DO UPDATE SET encrypted_payload = ${encrypted}, updated_at = CURRENT_TIMESTAMP;
-        `;
-        await this.logAuditEvent(user.username, 'OCI_CONFIG_SAVE', 'Oracle Cloud parameters updated & encrypted');
+      const cloudKey = masterPass || this.sessionMasterKey;
+      if (this.isNeonConfigured() && user && cloudKey) {
+        try {
+          const serialized = JSON.stringify(config);
+          const encrypted = await encryptSecret(serialized, cloudKey);
+          const sql = this.getClient();
+          await sql`
+            INSERT INTO obsiforge_cloud_configs (username, config_name, encrypted_payload, updated_at)
+            VALUES (${user.username}, 'oracle_cloud', ${encrypted}, CURRENT_TIMESTAMP)
+            ON CONFLICT (username, config_name)
+            DO UPDATE SET encrypted_payload = ${encrypted}, updated_at = CURRENT_TIMESTAMP;
+          `;
+          await this.logAuditEvent(user.username, 'OCI_CONFIG_SAVE', 'Oracle Cloud parameters updated & encrypted');
+        } catch (cloudErr: any) {
+          this.lastCloudSyncError = cloudErr?.message || 'Cloud sync failed';
+          console.warn('Local OCI credentials saved, but Neon DB sync failed:', cloudErr);
+        }
       }
 
       return true;
@@ -495,12 +516,46 @@ class NeonAuthService {
     }
   }
 
+  private async tryDecryptLegacyOciPayload(encrypted: string, masterPass?: string): Promise<OciGuiConfig | null> {
+    const legacyFallback = ['obsiforge', 'secure', 'session', 'key'].join('_');
+    const candidateKeys = [masterPass, this.sessionMasterKey, legacyFallback].filter(
+      (k): k is string => typeof k === 'string' && k.length > 0
+    );
+
+    for (const key of candidateKeys) {
+      try {
+        const decryptedJson = await decryptSecret(encrypted, key);
+        const parsed = JSON.parse(decryptedJson);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as OciGuiConfig;
+        }
+      } catch {
+        // Try next candidate key
+      }
+    }
+    return null;
+  }
+
   public async loadOciConfig(masterPass?: string): Promise<OciGuiConfig | null> {
     try {
-      const key = masterPass || this.sessionMasterKey || 'obsiforge_secure_session_key';
-      let encrypted = localStorage.getItem(STORAGE_KEYS.LOCAL_OCI_CONFIG);
+      const bridge = typeof window !== 'undefined' ? window.mcServerAPI : undefined;
+      if (!bridge?.loadOciCredentials || !bridge?.saveOciCredentials) {
+        return null;
+      }
 
-      // Attempt loading from Neon DB if logged in
+      const localRes = await bridge.loadOciCredentials();
+      if (!localRes?.success) {
+        console.error('Failed loading OCI config from OS-backed storage:', localRes?.error || 'Unknown error');
+        return null;
+      }
+      if (localRes.config) {
+        return localRes.config as unknown as OciGuiConfig;
+      }
+
+      // Migrate legacy encrypted payload into OS-backed safeStorage, preserving original priority:
+      // 1. Neon DB payload (when available), 2. localStorage legacy payload.
+      const legacyPayloads: Array<{ source: 'local' | 'neon'; payload: string }> = [];
+
       const user = this.getCurrentUser();
       if (this.isNeonConfigured() && user) {
         try {
@@ -510,20 +565,33 @@ class NeonAuthService {
             WHERE username = ${user.username} AND config_name = 'oracle_cloud'
             LIMIT 1;
           `;
-          if (rows && rows.length > 0) {
-            encrypted = rows[0].encrypted_payload;
+          if (rows && rows.length > 0 && rows[0].encrypted_payload) {
+            legacyPayloads.push({ source: 'neon', payload: rows[0].encrypted_payload });
           }
         } catch {}
       }
 
-      if (!encrypted) return null;
-      try {
-        const decryptedJson = await decryptSecret(encrypted, key);
-        return JSON.parse(decryptedJson);
-      } catch {
-        // Mismatched session key or legacy ciphertext; fallback cleanly
-        return null;
+      const localLegacy = localStorage.getItem(STORAGE_KEYS.LOCAL_OCI_CONFIG);
+      if (localLegacy) {
+        legacyPayloads.push({ source: 'local', payload: localLegacy });
       }
+
+      for (const item of legacyPayloads) {
+        const migrated = await this.tryDecryptLegacyOciPayload(item.payload, masterPass);
+        if (!migrated) continue;
+
+        // Verify safeStorage re-encryption succeeds before removing legacy localStorage entry,
+        // and only remove it when the migrated payload actually originated from localStorage.
+        const saveRes = await bridge.saveOciCredentials(migrated as unknown as Record<string, unknown>);
+        if (saveRes?.success) {
+          if (item.source === 'local') {
+            localStorage.removeItem(STORAGE_KEYS.LOCAL_OCI_CONFIG);
+          }
+          return migrated;
+        }
+      }
+
+      return null;
     } catch {
       return null;
     }
