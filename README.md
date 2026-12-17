@@ -100,3 +100,5 @@ When a version tag is pushed (e.g. `v2.0.0b`), GitHub Actions automatically:
 
 ## 🛡️ License
 Distributed under the [MIT License](LICENSE). Developed for high-performance Minecraft communities.
+
+<!-- Branch protection test -->
