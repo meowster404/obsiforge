@@ -80,6 +80,11 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   forwardPortUpnp: (port) => ipcRenderer.invoke('network:upnp-forward', port),
   updateDiscordRpc: (payload) => ipcRenderer.invoke('discord:update-rpc', payload),
 
+  // OS-Backed Credential Storage (safeStorage)
+  isSecureStorageAvailable: () => ipcRenderer.invoke('credentials:is-available'),
+  saveOciCredentials: (config) => ipcRenderer.invoke('credentials:save-oci', config),
+  loadOciCredentials: () => ipcRenderer.invoke('credentials:load-oci'),
+
   // Event Listeners
   onServerLog: (callback) => {
     const handler = (_event, data) => callback(data);

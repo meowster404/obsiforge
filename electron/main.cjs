@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync, spawnSync } = require('child_process');
@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 const AdmZip = require('adm-zip');
 const pidusage = require('pidusage');
+const { isSecureOsStorageAvailable, validateIpcSender } = require('./credentialSecurity.cjs');
 
 let mainWindow = null;
 
@@ -16,6 +17,7 @@ let mainWindow = null;
 const DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
 const SERVERS_DIR = path.join(DATA_DIR, 'servers');
 const CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
+const OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
 
 // Ensure directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -2144,5 +2146,65 @@ ipcMain.handle('backup:to-google-drive', async (_e, serverId, drivePath, webhook
     };
   } catch (err) {
     return { success: false, message: `Google Drive backup failed: ${err.message}` };
+  }
+});
+
+// =========================================================================
+// OS-BACKED CREDENTIAL STORAGE (Electron safeStorage)
+// =========================================================================
+function assertTrustedCredentialSender(event) {
+  const isDev = process.env.NODE_ENV !== 'production' && !app.isPackaged;
+  const prodIndexPath = path.join(__dirname, '../dist/index.html');
+  validateIpcSender(event, mainWindow, { isDev, prodIndexPath });
+}
+
+ipcMain.handle('credentials:is-available', async (event) => {
+  assertTrustedCredentialSender(event);
+  return isSecureOsStorageAvailable(safeStorage).available;
+});
+
+ipcMain.handle('credentials:save-oci', async (event, config) => {
+  try {
+    assertTrustedCredentialSender(event);
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      return { success: false, error: 'Invalid OCI credential payload.' };
+    }
+    const availability = isSecureOsStorageAvailable(safeStorage);
+    if (!availability.available) {
+      return { success: false, error: availability.reason };
+    }
+    const serialized = JSON.stringify(config);
+    const encryptedBuf = safeStorage.encryptString(serialized);
+    const tmpFile = `${OCI_CREDENTIALS_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, encryptedBuf.toString('base64'), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, OCI_CREDENTIALS_FILE);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err?.message || 'Failed to save encrypted OCI credentials.' };
+  }
+});
+
+ipcMain.handle('credentials:load-oci', async (event) => {
+  try {
+    assertTrustedCredentialSender(event);
+    if (!fs.existsSync(OCI_CREDENTIALS_FILE)) {
+      return { success: true, config: null };
+    }
+    const availability = isSecureOsStorageAvailable(safeStorage);
+    if (!availability.available) {
+      return { success: false, error: availability.reason };
+    }
+    const encoded = fs.readFileSync(OCI_CREDENTIALS_FILE, 'utf8').trim();
+    if (!encoded) {
+      return { success: true, config: null };
+    }
+    const decryptedJson = safeStorage.decryptString(Buffer.from(encoded, 'base64'));
+    const parsed = JSON.parse(decryptedJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { success: false, error: 'Decrypted OCI credential payload is invalid.' };
+    }
+    return { success: true, config: parsed };
+  } catch (err) {
+    return { success: false, error: err?.message || 'Failed to decrypt OCI credentials.' };
   }
 });
