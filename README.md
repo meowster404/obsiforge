@@ -47,7 +47,7 @@ Fill in your Neon PostgreSQL database URL, `VITE_GITHUB_REPO`, and optional tunn
 
 ### 3. Install Dependencies
 ```bash
-npm install
+npm ci
 ```
 
 ### 4. Run Locally
@@ -91,10 +91,15 @@ When a version tag is pushed (e.g. `v2.0.0b`), GitHub Actions automatically:
 
 ---
 
-## 🤝 Contributing & Roadmap
+## 🤝 Documentation, Contributing & Roadmap
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) for local development, `oxlint` checks, and PR guidelines.
-- See [TODO.md](TODO.md) for the upcoming **v2.1.0** performance & hosting roadmap.
+- [Architecture Overview](docs/ARCHITECTURE.md) — Electron process model, `mcServerAPI` bridge, and module map
+- [Development Guide](docs/DEVELOPMENT.md) — Local setup without cloud credentials
+- [Testing Guide](docs/TESTING.md) — Running Vitest, Oxlint, and packaging checks
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — Common dev, Java runtime, and networking fixes
+- [Security Guide](docs/SECURITY.md) — IPC isolation, credential handling, and integration checklist
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Fork workflow, branch naming, and PR guidelines
+- [CHANGELOG.md](CHANGELOG.md) — Release history & [TODO.md](TODO.md) — Upcoming **v2.1.0** roadmap
 
 ---
 
