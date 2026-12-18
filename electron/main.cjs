@@ -1618,15 +1618,36 @@ ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fil
   const response = await axios({
     method: 'GET',
     url: downloadUrl,
-    responseType: 'stream'
+    responseType: 'stream',
+    timeout: 90000,
+    maxRedirects: 5
   });
-
+  const totalBytes = Number(response.headers['content-length']) || 0;
+  let downloadedBytes = 0;
   const writer = fs.createWriteStream(targetPath);
+  response.data.on('data', chunk => {
+    downloadedBytes += chunk.length;
+    mainWindow?.webContents.send('download:progress', {
+      status: 'downloading', engine: 'Addon', mcVersion: server.mcVersion,
+      jarName: safeFileName, downloadedBytes, totalBytes,
+      percent: totalBytes ? Math.min(99, Math.round(downloadedBytes / totalBytes * 100)) : 0
+    });
+  });
+  response.data.on('error', err => writer.destroy(err));
   response.data.pipe(writer);
 
   return new Promise((resolve, reject) => {
-    writer.on('finish', () => resolve({ success: true, fileName: safeFileName }));
-    writer.on('error', (err) => reject(err));
+    writer.on('finish', () => {
+      mainWindow?.webContents.send('download:progress', {
+        status: 'completed', engine: 'Addon', mcVersion: server.mcVersion,
+        jarName: safeFileName, downloadedBytes, totalBytes: totalBytes || downloadedBytes, percent: 100
+      });
+      resolve({ success: true, fileName: safeFileName });
+    });
+    writer.on('error', err => {
+      mainWindow?.webContents.send('download:progress', { status: 'error', engine: 'Addon', error: err.message });
+      reject(err);
+    });
   });
 });
 
