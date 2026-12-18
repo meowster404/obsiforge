@@ -212,6 +212,7 @@ export function initializeMockAPIIfNeeded() {
       toggleAddon: async () => true,
       deleteAddon: async () => true,
       installAddonFromUrl: async (_id, _u, fileName) => ({ success: true, fileName }),
+      installModrinthModpack: async () => ({ success: true, installedFiles: 3, name: 'Demo Modpack' }),
       installAddonFromFile: async (_id, path) => ({ success: true, fileName: path }),
       inspectJar: async (filePath) => {
         if (filePath.toLowerCase().includes('fabric')) {
