@@ -8,6 +8,8 @@ export interface ServerConfig {
   maxRam: number;
   javaPath: string;
   jarFile: string;
+  launchMode?: 'jar' | 'script' | 'native';
+  launchFile?: string;
   onlineMode: boolean;
   gamemode?: 'survival' | 'creative' | 'adventure' | 'spectator';
   hardcore?: boolean;
