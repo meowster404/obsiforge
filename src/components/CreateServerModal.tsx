@@ -40,7 +40,8 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [maxRam, setMaxRam] = useState(Math.min(8, maxCloudRam));
   const [onlineMode, setOnlineMode] = useState(false);
   const [serverMode, setServerMode] = useState<'survival' | 'creative' | 'adventure' | 'hardcore' | 'spectator'>('survival');
-  const [hostService, setHostService] = useState<'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale'>(initialHostService);
+  const [hostService, setHostService] = useState<'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos'>(initialHostService === 'tailscale' ? 'local' : initialHostService);
+  const [networkAccess, setNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>('none');
   const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
@@ -156,6 +157,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         gamemode: serverMode === 'hardcore' ? 'survival' : serverMode,
         hardcore: serverMode === 'hardcore',
         hostService,
+        networkAccess,
         starterMods: selectedStarterMods,
         downloadEngine,
         seed: seed.trim(),
@@ -357,8 +359,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   { id: 'aws', label: 'AWS EC2' },
                   { id: 'gcp', label: 'Google GCP' },
                   { id: 'azure', label: 'Azure VM' },
-                  { id: 'aternos', label: 'Aternos' },
-                  { id: 'tailscale', label: 'Tailscale' }
+                  { id: 'aternos', label: 'Aternos' }
                 ] as const).map((svc) => {
                   const active = hostService === svc.id;
                   return (
@@ -384,6 +385,18 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                 })}
               </div>
             </div>
+
+            {hostService === 'local' && (
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '7px' }}>OPTIONAL NETWORK ACCESS</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                  {([{ id: 'none', label: 'Local only' }, { id: 'tailscale', label: 'Tailscale' }, { id: 'playit', label: 'Playit.gg' }] as const).map(option => (
+                    <button key={option.id} type="button" className="cli-btn" onClick={() => setNetworkAccess(option.id)} style={{ justifyContent: 'center', borderColor: networkAccess === option.id ? 'var(--accent)' : 'var(--border)', background: networkAccess === option.id ? 'var(--accent)' : 'var(--bg-pane)', color: networkAccess === option.id ? '#fff' : 'var(--muted-text)' }}>{option.label}</button>
+                  ))}
+                </div>
+                <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '7px' }}>Choose at most one. This controls how players connect; it does not change where the server runs.</div>
+              </div>
+            )}
 
             {/* Server Mode Section */}
             <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
