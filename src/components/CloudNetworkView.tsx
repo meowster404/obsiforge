@@ -85,6 +85,11 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
   const [aternosRunning, setAternosRunning] = useState(false);
 
   useEffect(() => {
+    setSelectedHost((server?.hostService === 'tailscale' ? 'local' : server?.hostService as HostTab) || 'local');
+    setSelectedNetworkAccess(server?.networkAccess || (server?.hostService === 'tailscale' ? 'tailscale' : 'none'));
+  }, [server?.id, server?.hostService, server?.networkAccess]);
+
+  useEffect(() => {
     window.mcServerAPI?.getTailscaleStatus?.().then(setTailscaleStatus).catch(() => setTailscaleStatus(null));
     if (window.mcServerAPI) {
       window.mcServerAPI.getAternosWakeStatus?.().then((st) => {
