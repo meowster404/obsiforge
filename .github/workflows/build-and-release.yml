@@ -35,8 +35,8 @@ jobs:
 
       - name: Build Web Application
         env:
-          VITE_NEON_DATABASE_URL: ${{ secrets.VITE_NEON_DATABASE_URL }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # The database URL must never be built into the app. Only the public API URL is.
+          VITE_API_URL: ${{ vars.VITE_API_URL || secrets.VITE_API_URL }}
           VITE_BASE_TUNNEL_DOMAIN: ${{ secrets.VITE_BASE_TUNNEL_DOMAIN || 'obsiforge.ply.gg' }}
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
@@ -87,8 +87,8 @@ jobs:
 
       - name: Build Web Application
         env:
-          VITE_NEON_DATABASE_URL: ${{ secrets.VITE_NEON_DATABASE_URL }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # The database URL must never be built into the app. Only the public API URL is.
+          VITE_API_URL: ${{ vars.VITE_API_URL || secrets.VITE_API_URL }}
           VITE_BASE_TUNNEL_DOMAIN: ${{ secrets.VITE_BASE_TUNNEL_DOMAIN || 'obsiforge.ply.gg' }}
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build

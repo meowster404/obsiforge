@@ -1,0 +1,17 @@
+{
+  "name": "obsiforge-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ObsiForge account/sync API, deployed as Vercel Functions",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

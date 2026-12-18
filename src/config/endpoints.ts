@@ -6,6 +6,10 @@
 const env = (import.meta as any).env || {};
 
 export const ENDPOINTS = {
+  // ObsiForge account/sync API (Vercel Functions in /backend). This URL is public; it is
+  // NOT a secret. Set VITE_API_URL at build time to your deployed API, ending in /api.
+  API_BASE_URL: (env.VITE_API_URL || '') as string,
+
   // Base domain for auto-generated joining addresses: {SERVER_NAME}.{RANDOM_CODE}.obsiforge.ply.gg
   BASE_TUNNEL_DOMAIN: env.VITE_BASE_TUNNEL_DOMAIN || 'obsiforge.ply.gg',
 
