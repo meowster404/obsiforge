@@ -44,6 +44,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [serverMode, setServerMode] = useState<'survival' | 'creative' | 'adventure' | 'hardcore' | 'spectator'>('survival');
   const [hostService, setHostService] = useState<'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos'>(initialHostService === 'tailscale' ? 'local' : initialHostService);
   const [networkAccess, setNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>('none');
+  const [tailscaleCreateStatus, setTailscaleCreateStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
@@ -52,6 +53,11 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [localRamLimit, setLocalRamLimit] = useState(2);
   const [localMemoryInfo, setLocalMemoryInfo] = useState<{ totalMem: number; freeMem: number; cpus: number } | null>(null);
   const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
+
+  useEffect(() => {
+    if (!isOpen || hostService !== 'local' || networkAccess !== 'tailscale') return;
+    window.mcServerAPI.getTailscaleStatus().then(setTailscaleCreateStatus).catch(() => setTailscaleCreateStatus(null));
+  }, [isOpen, hostService, networkAccess]);
 
   useEffect(() => {
     if (!isOpen || hostService !== 'local' || !window.mcServerAPI?.getSystemInfo) return;
@@ -138,6 +144,11 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
     e.preventDefault();
     setIsSubmitting(true);
     try {
+      if (networkAccess === 'tailscale') {
+        const status = await window.mcServerAPI.getTailscaleStatus();
+        if (!status.installed) throw new Error(`Tailscale is not installed. Run: ${status.installCommand}`);
+        if (!status.connected) throw new Error('Tailscale is installed but not connected. Sign in to Tailscale, then retry.');
+      }
       if (['oci', 'aws', 'gcp', 'azure'].includes(hostService)) {
         if (hostService === 'oci') {
           const credentials = await neonAuth.loadOciConfig();
@@ -152,7 +163,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       let javaPath = 'java';
       if (hostService === 'local' && engine !== 'bedrock') {
         const versionText = mcVersion.match(/(\\d+\\.\\d+(?:\\.\\d+)?)/)?.[1] || '1.21.4';
-        const [major, minor, patch = 0] = versionText.split('.').map(Number);
+        const [, minor, patch = 0] = versionText.split('.').map(Number);
         const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
         setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
         let runtimes = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
@@ -411,6 +422,12 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
+            {hostService === 'local' && networkAccess === 'tailscale' && (
+              <div style={{ padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)', fontSize: '11px' }}>
+                <div>{tailscaleCreateStatus?.message || 'Checking Tailscale installation…'}</div>
+                {tailscaleCreateStatus && !tailscaleCreateStatus.installed && <code style={{ display: 'block', marginTop: '6px', overflowWrap: 'anywhere' }}>{tailscaleCreateStatus.installCommand}</code>}
+              </div>
+            )}
             {hostService === 'local' && (
               <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
                 <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '7px' }}>OPTIONAL NETWORK ACCESS</label>
