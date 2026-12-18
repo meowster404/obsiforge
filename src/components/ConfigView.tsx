@@ -38,7 +38,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
 
   const requiredJavaMajor = server ? requiredJavaMajorForServer(server.mcVersion) : undefined;
   const loadJavaRuntimes = async () => {
-    if (!server || !requiredJavaMajor) return;
+    if (!server || server.engine === 'bedrock' || !requiredJavaMajor) return;
     try {
       const list = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
       setJavaRuntimes(list);
@@ -69,9 +69,11 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
       .then(p => { if (!isCancelled) setProperties(p); })
       .catch(e => console.error('Error reading properties:', e));
 
-    window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server.mcVersion))
-      .then(list => { if (!isCancelled) setJavaRuntimes(list); })
-      .catch(e => console.error('Error detecting java runtimes:', e));
+    if (server.engine !== 'bedrock') {
+      window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server.mcVersion))
+        .then(list => { if (!isCancelled) setJavaRuntimes(list); })
+        .catch(e => console.error('Error detecting java runtimes:', e));
+    }
 
     if (window.mcServerAPI?.getWorldInfo) {
       window.mcServerAPI.getWorldInfo(server.id)
