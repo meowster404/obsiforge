@@ -46,6 +46,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [networkAccess, setNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>('none');
   const [tailscaleCreateStatus, setTailscaleCreateStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
+  const [modpackUrl, setModpackUrl] = useState('');
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -193,6 +194,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         hardcore: serverMode === 'hardcore',
         hostService,
         networkAccess,
+        modpackUrl: modpackUrl.trim(),
         starterMods: selectedStarterMods,
         downloadEngine,
         seed: seed.trim(),
@@ -524,6 +526,14 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                 />
               </div>
             </div>
+
+            {wizardStep === 2 && ['fabric', 'forge', 'neoforge'].includes(engine) && (
+              <div style={{ padding: '10px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                <label style={{ fontSize: '11.5px', fontWeight: 600, display: 'block', marginBottom: '5px' }}>OPTIONAL MODRINTH MODPACK (.mrpack)</label>
+                <input className="cli-input" type="url" placeholder="Paste a Modrinth .mrpack download URL" value={modpackUrl} onChange={e => setModpackUrl(e.target.value)} />
+                <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '5px' }}>The pack's Minecraft version and loader must match this server. Modpack files are installed before the server starts.</div>
+              </div>
+            )}
 
             {/* Starter Mods / Plugins for Modded & Plugin Servers */}
             {wizardStep === 2 && (engine === 'fabric' || engine === 'forge' || engine === 'neoforge' || engine === 'paper' || engine === 'purpur') && (
