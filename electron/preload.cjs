@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mcServerAPI', {
   // System
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
+  getTailscaleStatus: () => ipcRenderer.invoke('system:get-tailscale-status'),
+  getStorageLocation: () => ipcRenderer.invoke('storage:get-location'),
+  chooseStorageLocation: () => ipcRenderer.invoke('storage:choose-location'),
   checkCloudCredentials: (provider) => ipcRenderer.invoke('system:check-cloud-credentials', provider),
   detectJavaRuntimes: () => ipcRenderer.invoke('system:detect-java'),
   openExternalUrl: (url) => ipcRenderer.invoke('system:open-url', url),
