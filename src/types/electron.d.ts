@@ -113,7 +113,7 @@ export interface McServerAPI {
   getStorageLocation: () => Promise<{ dataDir: string; defaultDataDir: string }>;
   chooseStorageLocation: () => Promise<{ success: boolean; cancelled?: boolean; dataDir?: string; migratedServers?: number; message?: string }>;
   checkCloudCredentials: (provider: 'aws' | 'gcp' | 'azure') => Promise<{ success: boolean; account?: string; message: string }>;
-  detectJavaRuntimes: () => Promise<JavaRuntime[]>;
+  detectJavaRuntimes: (requiredMajor?: number) => Promise<JavaRuntime[]>;
   openExternalUrl: (url: string) => Promise<boolean>;
   openFolder: (path: string) => Promise<boolean>;
 
