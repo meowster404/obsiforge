@@ -82,7 +82,7 @@ function saveServersConfig(data) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(data, null, 2), 'utf-8');
 }
 
-function scanJavaRuntimes() {
+function scanJavaRuntimes(requiredMajor) {
   const found = [];
   const checkedPaths = new Set();
 
@@ -115,7 +115,8 @@ function scanJavaRuntimes() {
 
   // Check system PATH java
   try {
-    const sysJava = execSync('where java', { encoding: 'utf-8', timeout: 2000 })
+    const lookup = os.platform() === 'win32' ? 'where java' : 'which -a java';
+    const sysJava = execSync(lookup, { encoding: 'utf-8', timeout: 2000 })
       .split(/\r?\n/)
       .map(s => s.trim())
       .filter(Boolean);
@@ -123,7 +124,7 @@ function scanJavaRuntimes() {
   } catch {}
 
   // Check standard Program Files locations on Windows
-  const searchDirs = [
+  const searchDirs = os.platform() === 'win32' ? [
     'C:\\Program Files\\Java',
     'C:\\Program Files\\Eclipse Adoptium',
     'C:\\Program Files\\Zulu',
@@ -131,6 +132,10 @@ function scanJavaRuntimes() {
     'C:\\Program Files\\Amazon Corretto',
     'C:\\Program Files\\Microsoft\\jdk',
     'C:\\Program Files (x86)\\Java'
+  ] : os.platform() === 'darwin' ? [
+    '/Library/Java/JavaVirtualMachines', '/opt/homebrew/opt', '/usr/local/opt'
+  ] : [
+    '/usr/lib/jvm', '/usr/java', '/opt/java'
   ];
 
   for (const sDir of searchDirs) {
@@ -138,24 +143,27 @@ function scanJavaRuntimes() {
       try {
         const subdirs = fs.readdirSync(sDir);
         for (const sub of subdirs) {
-          const candidate = path.join(sDir, sub, 'bin', 'java.exe');
+          const candidate = path.join(sDir, sub, 'Contents', 'Home', 'bin', os.platform() === 'win32' ? 'java.exe' : 'java');
+          const alternate = path.join(sDir, sub, 'bin', os.platform() === 'win32' ? 'java.exe' : 'java');
           testJava(candidate, `${sub}`);
+          testJava(alternate, `${sub}`);
         }
       } catch {}
     }
   }
 
-  // Fallback default placeholder if none found
-  if (found.length === 0) {
-    found.push({
-      path: 'java',
-      version: 'Not Found / System Command',
-      majorVersion: 17,
-      label: 'java (Global PATH command)'
-    });
+  const managedRuntimes = path.join(DATA_DIR, 'runtimes');
+  if (fs.existsSync(managedRuntimes)) {
+    const visit = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.toLowerCase() === (os.platform() === 'win32' ? 'java.exe' : 'java') && path.basename(dir).toLowerCase() === 'bin') testJava(full, 'ObsiForge managed runtime');
+        else if (entry.isDirectory()) visit(full);
+      }
+    };
+    try { visit(managedRuntimes); } catch {}
   }
-
-  return found;
+  return requiredMajor ? found.filter(runtime => runtime.majorVersion === Number(requiredMajor)) : found;
 }
 
 function createWindow() {
@@ -315,8 +323,8 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
   return { success: true, account, message: `Authenticated with ${provider.toUpperCase()} account ${account}.` };
 });
 
-ipcMain.handle('system:detect-java', async () => {
-  return scanJavaRuntimes();
+ipcMain.handle('system:detect-java', async (_event, requiredMajor) => {
+  return scanJavaRuntimes(Number(requiredMajor) || undefined);
 });
 
 ipcMain.handle('system:open-url', async (_e, url) => {
