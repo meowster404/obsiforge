@@ -28,9 +28,17 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
   const [installingJava, setInstallingJava] = useState(false);
   const [installingCrossplay, setInstallingCrossplay] = useState(false);
 
+  const requiredJavaMajorForServer = (mcVersion: string): number | undefined => {
+    const match = mcVersion.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+    if (!match) return undefined;
+    const minor = Number(match[2]);
+    const patch = Number(match[3] || 0);
+    return minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
+  };
+
   const loadJavaRuntimes = async () => {
     try {
-      const list = await window.mcServerAPI.detectJavaRuntimes();
+      const list = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server?.mcVersion || ''));
       setJavaRuntimes(list);
     } catch (e) {
       console.error('Error detecting java runtimes:', e);
@@ -59,7 +67,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
       .then(p => { if (!isCancelled) setProperties(p); })
       .catch(e => console.error('Error reading properties:', e));
 
-    window.mcServerAPI.detectJavaRuntimes()
+    window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server.mcVersion))
       .then(list => { if (!isCancelled) setJavaRuntimes(list); })
       .catch(e => console.error('Error detecting java runtimes:', e));
 
