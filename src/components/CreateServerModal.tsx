@@ -141,7 +141,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             credentials?.compartmentOcid && credentials?.fingerprint && credentials?.privateKeyPem);
           if (!complete) throw new Error('Oracle Cloud credentials are missing. Open the Cloud Network settings, enter your OCI tenancy/user/compartment IDs, fingerprint and private key, then save securely before creating an OCI server.');
         } else {
-          const auth = await window.mcServerAPI.checkCloudCredentials(hostService);
+          const auth = await window.mcServerAPI.checkCloudCredentials(hostService as 'aws' | 'gcp' | 'azure');
           if (!auth.success) throw new Error(auth.message);
         }
       }
