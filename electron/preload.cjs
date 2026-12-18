@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mcServerAPI', {
   // System
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
+  checkCloudCredentials: (provider) => ipcRenderer.invoke('system:check-cloud-credentials', provider),
   detectJavaRuntimes: () => ipcRenderer.invoke('system:detect-java'),
   openExternalUrl: (url) => ipcRenderer.invoke('system:open-url', url),
   openFolder: (path) => ipcRenderer.invoke('system:open-folder', path),
