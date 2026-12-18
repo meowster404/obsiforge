@@ -167,6 +167,7 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
 
           {providerId === 'gcp' && (
             <>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Sign in with <code>gcloud auth login</code> and set the project with <code>gcloud config set project YOUR_PROJECT_ID</code>. ObsiForge verifies the active CLI account before continuing.</p>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>GCP Project ID</label>
                 <input type="text" className="cli-input" placeholder="my-minecraft-project" value={config.gcpProjectId || ''} onChange={(e) => setConfig({ ...config, gcpProjectId: e.target.value })} />
@@ -186,6 +187,7 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
 
           {providerId === 'azure' && (
             <>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Sign in with <code>az login</code>. ObsiForge checks the active Azure CLI account before continuing.</p>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default Resource Group</label>
                 <input type="text" className="cli-input" placeholder="obsiforge-rg" value={config.azureResourceGroup || ''} onChange={(e) => setConfig({ ...config, azureResourceGroup: e.target.value })} />
