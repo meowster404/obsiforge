@@ -9,6 +9,7 @@ interface CreateServerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreate: (config: any) => Promise<void>;
+  onRequestCredentials: (provider: string) => void;
   maxCloudRam?: number;
   initialHostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale';
 }
@@ -17,6 +18,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   isOpen,
   onClose,
   onCreate,
+  onRequestCredentials,
   maxCloudRam = 24,
   initialHostService = 'local'
 }) => {
@@ -151,7 +153,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       if (hostService === 'local' && engine !== 'bedrock') {
         const versionText = mcVersion.match(/(\\d+\\.\\d+(?:\\.\\d+)?)/)?.[1] || '1.21.4';
         const [major, minor, patch = 0] = versionText.split('.').map(Number);
-        const requiredJavaMajor = major > 1 || minor >= 20 && patch >= 5 ? 21 : minor >= 17 ? 17 : 8;
+        const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
         setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
         let runtimes = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
         if (!runtimes.length) {
@@ -299,6 +301,10 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
+            {hostService === 'local' && engine !== 'bedrock' && (
+              <div className="text-muted" style={{ fontSize: '10.5px', padding: '7px 9px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>{javaStatus}</div>
+            )}
+
             {/* World Seed (Auto-random if blank) */}
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -414,6 +420,14 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   ))}
                 </div>
                 <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '7px' }}>Choose at most one. This controls how players connect; it does not change where the server runs.</div>
+              </div>
+            )}
+
+            {['oci', 'aws', 'gcp', 'azure'].includes(hostService) && (
+              <div style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, marginBottom: '5px' }}>PROVIDER CREDENTIALS</div>
+                <div className="text-muted" style={{ fontSize: '10.5px', marginBottom: '8px' }}>Configure and save credentials for {hostService.toUpperCase()} before continuing. They are reused for future servers.</div>
+                <button type="button" className="cli-btn cli-btn-muted" onClick={() => onRequestCredentials(hostService)}>Configure {hostService.toUpperCase()} credentials</button>
               </div>
             )}
 
