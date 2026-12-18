@@ -572,19 +572,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             )}
 
-            {/* Auto Download Engine Checkbox */}
-            <div style={{ display: wizardStep === 2 ? 'flex' : 'none', alignItems: 'center', gap: '8px' }}>
-              <input
-                type="checkbox"
-                id="autoDownload"
-                checked={downloadEngine}
-                onChange={(e) => setDownloadEngine(e.target.checked)}
-                style={{ accentColor: 'var(--amethyst)' }}
-              />
-              <label htmlFor="autoDownload" style={{ fontSize: '12px', cursor: 'pointer', color: 'var(--muted-text)' }}>
-                Automatically download official {engine.toUpperCase()} server binary
-              </label>
-            </div>
+
 
           </div>
 
