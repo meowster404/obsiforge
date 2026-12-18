@@ -133,14 +133,16 @@ describe('OCI credential storage & legacy migration', () => {
       loadOciCredentials: async () => ({ success: true, config: migratedStore })
     };
 
-    const neonAny = neonAuth as unknown as { getClient: () => unknown };
+    const neonAny = neonAuth as unknown as {
+      api: (method: string, path: string, body?: unknown, auth?: boolean) => Promise<unknown>;
+    };
     const origIsNeon = neonAuth.isNeonConfigured.bind(neonAuth);
     const origGetUser = neonAuth.getCurrentUser.bind(neonAuth);
-    const origGetClient = neonAny.getClient.bind(neonAuth);
+    const origApi = neonAny.api.bind(neonAuth);
 
     neonAuth.isNeonConfigured = () => true;
     neonAuth.getCurrentUser = () => ({ id: 1, username: 'admin', email: 'a@b.c', role: 'owner', createdAt: '' });
-    neonAny.getClient = () => async () => [{ encrypted_payload: neonEncrypted }];
+    neonAny.api = async () => ({ ok: true, status: 200, data: { payload: neonEncrypted } });
 
     try {
       const migrated = await neonAuth.loadOciConfig(neonKey);
@@ -150,7 +152,7 @@ describe('OCI credential storage & legacy migration', () => {
     } finally {
       neonAuth.isNeonConfigured = origIsNeon;
       neonAuth.getCurrentUser = origGetUser;
-      neonAny.getClient = origGetClient;
+      neonAny.api = origApi;
     }
   });
 
@@ -172,14 +174,16 @@ describe('OCI credential storage & legacy migration', () => {
       loadOciCredentials: async () => ({ success: true, config: migratedStore })
     };
 
-    const neonAny = neonAuth as unknown as { getClient: () => unknown };
+    const neonAny = neonAuth as unknown as {
+      api: (method: string, path: string, body?: unknown, auth?: boolean) => Promise<unknown>;
+    };
     const origIsNeon = neonAuth.isNeonConfigured.bind(neonAuth);
     const origGetUser = neonAuth.getCurrentUser.bind(neonAuth);
-    const origGetClient = neonAny.getClient.bind(neonAuth);
+    const origApi = neonAny.api.bind(neonAuth);
 
     neonAuth.isNeonConfigured = () => true;
     neonAuth.getCurrentUser = () => ({ id: 1, username: 'admin', email: 'a@b.c', role: 'owner', createdAt: '' });
-    neonAny.getClient = () => async () => [{ encrypted_payload: neonEncrypted }];
+    neonAny.api = async () => ({ ok: true, status: 200, data: { payload: neonEncrypted } });
 
     try {
       const migrated = await neonAuth.loadOciConfig(sharedKey);
@@ -189,7 +193,7 @@ describe('OCI credential storage & legacy migration', () => {
     } finally {
       neonAuth.isNeonConfigured = origIsNeon;
       neonAuth.getCurrentUser = origGetUser;
-      neonAny.getClient = origGetClient;
+      neonAny.api = origApi;
     }
   });
 
@@ -216,14 +220,16 @@ describe('OCI credential storage & legacy migration', () => {
       loadOciCredentials: async () => ({ success: true, config: migratedStore })
     };
 
-    const neonAny = neonAuth as unknown as { getClient: () => unknown };
+    const neonAny = neonAuth as unknown as {
+      api: (method: string, path: string, body?: unknown, auth?: boolean) => Promise<unknown>;
+    };
     const origIsNeon = neonAuth.isNeonConfigured.bind(neonAuth);
     const origGetUser = neonAuth.getCurrentUser.bind(neonAuth);
-    const origGetClient = neonAny.getClient.bind(neonAuth);
+    const origApi = neonAny.api.bind(neonAuth);
 
     neonAuth.isNeonConfigured = () => true;
     neonAuth.getCurrentUser = () => ({ id: 1, username: 'admin', email: 'a@b.c', role: 'owner', createdAt: '' });
-    neonAny.getClient = () => async () => [{ encrypted_payload: neonEncrypted }];
+    neonAny.api = async () => ({ ok: true, status: 200, data: { payload: neonEncrypted } });
 
     try {
       const migrated = await neonAuth.loadOciConfig(sharedKey);
@@ -234,7 +240,7 @@ describe('OCI credential storage & legacy migration', () => {
     } finally {
       neonAuth.isNeonConfigured = origIsNeon;
       neonAuth.getCurrentUser = origGetUser;
-      neonAny.getClient = origGetClient;
+      neonAny.api = origApi;
     }
   });
 
@@ -248,14 +254,16 @@ describe('OCI credential storage & legacy migration', () => {
       loadOciCredentials: async () => ({ success: true, config: persisted })
     };
 
-    const neonAny = neonAuth as unknown as { getClient: () => unknown };
+    const neonAny = neonAuth as unknown as {
+      api: (method: string, path: string, body?: unknown, auth?: boolean) => Promise<unknown>;
+    };
     const origIsNeon = neonAuth.isNeonConfigured.bind(neonAuth);
     const origGetUser = neonAuth.getCurrentUser.bind(neonAuth);
-    const origGetClient = neonAny.getClient.bind(neonAuth);
+    const origApi = neonAny.api.bind(neonAuth);
 
     neonAuth.isNeonConfigured = () => true;
     neonAuth.getCurrentUser = () => ({ id: 1, username: 'admin', email: 'a@b.c', role: 'owner', createdAt: '' });
-    neonAny.getClient = () => async () => {
+    neonAny.api = async () => {
       throw new Error('Neon network timeout');
     };
     neonAuth.setSessionMasterKey('user-session-secret');
@@ -269,7 +277,7 @@ describe('OCI credential storage & legacy migration', () => {
       neonAuth.logoutUser();
       neonAuth.isNeonConfigured = origIsNeon;
       neonAuth.getCurrentUser = origGetUser;
-      neonAny.getClient = origGetClient;
+      neonAny.api = origApi;
     }
   });
 });
