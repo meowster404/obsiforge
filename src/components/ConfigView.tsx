@@ -36,9 +36,11 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
     return minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
   };
 
+  const requiredJavaMajor = server ? requiredJavaMajorForServer(server.mcVersion) : undefined;
   const loadJavaRuntimes = async () => {
+    if (!server || !requiredJavaMajor) return;
     try {
-      const list = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server?.mcVersion || ''));
+      const list = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
       setJavaRuntimes(list);
     } catch (e) {
       console.error('Error detecting java runtimes:', e);
@@ -649,7 +651,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div className="cli-pane" style={{ padding: '14px' }}>
             <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
-              <span>&gt; DETECTED JAVA RUNTIMES ON HOST MACHINE</span>
+              <span>&gt; JAVA RUNTIMES COMPATIBLE WITH THIS SERVER (JAVA {requiredJavaMajor || '—'})</span>
               <button className="cli-btn cli-btn-muted" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={loadJavaRuntimes}>
                 <RefreshCw size={11} /> [ RESCAN ]
               </button>
@@ -665,12 +667,14 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                 value={server?.javaPath || 'java'}
                 onChange={(e) => onUpdateServerConfig({ javaPath: e.target.value })}
               >
+                {server?.javaPath && !javaRuntimes.some(j => j.path === server.javaPath) && server.javaPath !== 'java' && <option value={server.javaPath}>Configured runtime unavailable — reinstall it</option>}
                 {javaRuntimes.map((j, i) => (
                   <option key={i} value={j.path}>
                     {j.label} &gt; {j.path}
                   </option>
                 ))}
               </select>
+              {javaRuntimes.length === 0 && <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '5px' }}>No compatible Java runtime found for this server. Install Java {requiredJavaMajor} below.</div>}
             </div>
 
             <div className="text-muted" style={{ fontSize: '11px', lineHeight: '1.5', marginBottom: '12px' }}>
@@ -685,7 +689,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                 APP-MANAGED PORTABLE ADOPTIUM TEMURIN RUNTIME (NO ADMIN REQUIRED):
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[21, 17, 8].map((ver) => (
+                {(requiredJavaMajor ? [requiredJavaMajor] : []).map((ver) => (
                   <button
                     key={ver}
                     type="button"
