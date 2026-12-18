@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, safeStorage, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync, spawnSync } = require('child_process');
@@ -14,9 +14,15 @@ const { isSecureOsStorageAvailable, validateIpcSender } = require('./credentialS
 let mainWindow = null;
 
 // Paths
-const DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
-const SERVERS_DIR = path.join(DATA_DIR, 'servers');
-const CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
+const DEFAULT_DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
+const STORAGE_CONFIG_FILE = path.join(app.getPath('userData'), 'storage-location.json');
+let DATA_DIR = DEFAULT_DATA_DIR;
+try {
+  const savedStorage = JSON.parse(fs.readFileSync(STORAGE_CONFIG_FILE, 'utf8'));
+  if (savedStorage?.dataDir && path.isAbsolute(savedStorage.dataDir)) DATA_DIR = path.resolve(savedStorage.dataDir);
+} catch {}
+let SERVERS_DIR = path.join(DATA_DIR, 'servers');
+let CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
 const OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
 
 // Ensure directories exist
@@ -221,6 +227,39 @@ app.on('window-all-closed', () => {
 // =========================================================================
 
 // System
+ipcMain.handle('storage:get-location', async () => ({ dataDir: DATA_DIR, defaultDataDir: DEFAULT_DATA_DIR }));
+ipcMain.handle('storage:choose-location', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose ObsiForge server storage folder', properties: ['openDirectory', 'createDirectory'] });
+  if (result.canceled || !result.filePaths?.[0]) return { success: false, cancelled: true };
+  const destination = path.resolve(result.filePaths[0]);
+  if (destination === DATA_DIR || destination.startsWith(DATA_DIR + path.sep)) return { success: false, message: 'Choose a folder outside the current ObsiForge data directory.' };
+  const nextDataDir = path.join(destination, 'ObsiForgeData');
+  const nextServersDir = path.join(nextDataDir, 'servers');
+  const nextConfigFile = path.join(nextDataDir, 'servers.json');
+  try {
+    fs.mkdirSync(nextDataDir, { recursive: true });
+    if (fs.existsSync(CONFIG_FILE)) fs.copyFileSync(CONFIG_FILE, nextConfigFile);
+    if (fs.existsSync(SERVERS_DIR)) {
+      fs.mkdirSync(nextServersDir, { recursive: true });
+      fs.cpSync(SERVERS_DIR, nextServersDir, { recursive: true, force: true, errorOnExist: false });
+    }
+    const copiedConfig = JSON.parse(fs.readFileSync(nextConfigFile, 'utf8'));
+    for (const server of (copiedConfig.servers || [])) {
+      if (!fs.existsSync(path.join(nextServersDir, sanitizeId(server.id)))) throw new Error('Migration verification failed for server ' + server.name);
+    }
+    fs.writeFileSync(STORAGE_CONFIG_FILE, JSON.stringify({ dataDir: nextDataDir }, null, 2));
+    const previousDataDir = DATA_DIR;
+    DATA_DIR = nextDataDir; SERVERS_DIR = nextServersDir; CONFIG_FILE = nextConfigFile;
+    if (previousDataDir !== nextDataDir) {
+      try { fs.rmSync(previousDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+      catch (cleanupError) { console.warn('Old server data cleanup deferred:', cleanupError); }
+    }
+    return { success: true, dataDir: DATA_DIR, migratedServers: (copiedConfig.servers || []).length, message: 'Server storage migrated and verified.' };
+  } catch (err) {
+    return { success: false, message: 'Storage migration failed. The previous data has been kept. ' + err.message };
+  }
+});
+
 ipcMain.handle('system:get-info', async () => {
   return {
     platform: process.platform,
@@ -231,6 +270,28 @@ ipcMain.handle('system:get-info', async () => {
     hostname: os.hostname(),
     dataDir: DATA_DIR
   };
+});
+
+ipcMain.handle('system:get-tailscale-status', async () => {
+  const platform = process.platform;
+  const candidates = platform === 'darwin'
+    ? ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']
+    : platform === 'win32' ? ['tailscale.exe', 'tailscale'] : ['tailscale'];
+  let executable = null;
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ['version'], { encoding: 'utf8', timeout: 4000, windowsHide: true, shell: platform === 'win32' });
+    if (!probe.error && probe.status === 0) { executable = candidate; break; }
+  }
+  const installCommand = platform === 'win32' ? 'winget install --id Tailscale.Tailscale -e'
+    : platform === 'darwin' ? 'brew install --cask tailscale'
+    : 'curl -fsSL https://tailscale.com/install.sh | sh';
+  if (!executable) return { installed: false, connected: false, ip: null, platform, installCommand, message: 'Tailscale is not installed or its CLI is unavailable.' };
+  const status = spawnSync(executable, ['status', '--json'], { encoding: 'utf8', timeout: 6000, windowsHide: true });
+  let payload = {};
+  try { payload = JSON.parse(status.stdout || '{}'); } catch {}
+  const ip = Array.isArray(payload.Self?.TailscaleIPs) ? payload.Self.TailscaleIPs.find(v => String(v).includes('.')) : null;
+  const connected = status.status === 0 && payload.BackendState === 'Running';
+  return { installed: true, connected, ip: ip || null, platform, installCommand, message: connected ? 'Tailscale is installed and connected.' : 'Tailscale is installed but not connected. Sign in or bring this device online.' };
 });
 
 ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
@@ -751,40 +812,37 @@ ipcMain.handle('servers:update', async (_e, serverId, data) => {
 });
 
 ipcMain.handle('servers:delete', async (_e, serverId) => {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const session = activeSessions.get(safeId);
+  const backupTimer = autoBackupTimers.get(safeId);
+  if (backupTimer) { clearInterval(backupTimer); autoBackupTimers.delete(safeId); }
+  if (session?.process) {
+    session.status = 'stopping';
+    try { session.process.stdin?.write('stop\\n'); } catch {}
+    await new Promise(resolve => {
+      const child = session.process;
+      if (!child || child.exitCode !== null) return resolve();
+      const timeout = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 12000);
+      child.once('close', () => { clearTimeout(timeout); resolve(); });
+    });
+    activeSessions.delete(safeId);
+  }
   try {
-    const safeId = sanitizeId(serverId);
-    // 1. Force kill active process if running
-    const session = activeSessions.get(safeId);
-    if (session && session.process) {
-      try { session.process.kill('SIGKILL'); } catch {}
-      activeSessions.delete(safeId);
+    if (fs.existsSync(serverDir)) {
+      fs.rmSync(serverDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 });
+      if (fs.existsSync(serverDir)) throw new Error('Server folder still exists after deletion attempt.');
     }
-
-    // 2. Remove from servers config immediately
     const cfg = loadServersConfig();
     cfg.servers = cfg.servers.filter(s => s.id !== safeId);
     saveServersConfig(cfg);
-
-    // 3. Clean directory safely with error handling and retry so OS locks never break deletion
-    const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-    if (fs.existsSync(serverDir)) {
-      try {
-        fs.rmSync(serverDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      } catch (err) {
-        console.warn(`Could not completely clean serverDir ${serverDir} immediately (file locked by Windows):`, err.message);
-        setTimeout(() => {
-          try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
-        }, 2000);
-      }
-    }
     return true;
   } catch (err) {
-    console.error('servers:delete exception:', err);
-    return true; // Still return true so UI removes the server
+    console.error('servers:delete failed:', err);
+    return false;
   }
 });
 
-// =========================================================================
 // SERVER PROCESS CONTROL
 // =========================================================================
 
