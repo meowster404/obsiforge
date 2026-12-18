@@ -1502,6 +1502,76 @@ ipcMain.handle('server:delete-addon', async (_e, serverId, fileName) => {
   return false;
 });
 
+ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadUrl) => {
+  try {
+    const safeId = sanitizeId(serverId);
+    if (typeof downloadUrl !== 'string' || !/^https:\/\//i.test(downloadUrl)) throw new Error('Modpack download URL must use HTTPS.');
+    const cfg = loadServersConfig();
+    const server = cfg.servers.find(item => item.id === safeId);
+    if (!server) throw new Error('Server not found.');
+    const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+    const response = await axios.get(downloadUrl, { responseType: 'arraybuffer', timeout: 120000, maxContentLength: 1024 * 1024 * 1024 });
+    const archive = new AdmZip(Buffer.from(response.data));
+    const indexEntry = archive.getEntry('modrinth.index.json');
+    if (!indexEntry) throw new Error('This is not a valid Modrinth .mrpack archive.');
+    const manifest = JSON.parse(indexEntry.getData().toString('utf8'));
+    if (manifest.formatVersion !== 1 || !Array.isArray(manifest.files)) throw new Error('Unsupported Modrinth modpack manifest.');
+    const dependencies = manifest.dependencies || {};
+    const cleanVersion = String(server.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/)?.[1];
+    if (dependencies.minecraft && cleanVersion && dependencies.minecraft !== cleanVersion) {
+      throw new Error(`This pack requires Minecraft ${dependencies.minecraft}, but this server uses ${cleanVersion}. Recreate the server with the pack's Minecraft version.`);
+    }
+    const loaderRequirements = Object.keys(dependencies).filter(key => key !== 'minecraft');
+    const loaderKey = loaderRequirements.find(key => ['fabric-loader', 'forge', 'neoforge', 'quilt-loader'].includes(key));
+    const engineForLoader = { 'fabric-loader': 'fabric', forge: 'forge', neoforge: 'neoforge', 'quilt-loader': 'fabric' };
+    if (loaderKey && engineForLoader[loaderKey] !== server.engine) {
+      throw new Error(`This pack requires ${loaderKey}, but the server uses ${server.engine}. Recreate it with the matching loader.`);
+    }
+    if (!['fabric', 'forge', 'neoforge'].includes(server.engine) && manifest.files.length) {
+      throw new Error('Modpacks require a modded server engine (Fabric, Forge or NeoForge).');
+    }
+    const serverFiles = manifest.files.filter(file => file.env?.server !== 'unsupported');
+    let completed = 0;
+    for (const file of serverFiles) {
+      if (!file.path || path.isAbsolute(file.path) || file.path.split(/[\\/]/).includes('..')) throw new Error('Modpack contains an unsafe file path.');
+      const fileUrl = (file.downloads || []).find(url => /^https:\/\//i.test(url));
+      if (!fileUrl) {
+        if (file.env?.server === 'required') throw new Error(`Required modpack file has no download URL: ${file.path}`);
+        continue;
+      }
+      const target = resolveSafePath(serverDir, file.path);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const downloaded = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 90000 });
+      fs.writeFileSync(target, Buffer.from(downloaded.data));
+      completed++;
+      mainWindow?.webContents.send('download:progress', {
+        status: 'downloading', engine: 'Modpack', mcVersion: server.mcVersion,
+        jarName: path.basename(file.path), downloadedBytes: completed,
+        totalBytes: serverFiles.length, percent: Math.round((completed / Math.max(1, serverFiles.length)) * 100)
+      });
+    }
+    const serverOverrides = archive.getEntry('server-overrides/');
+    const overridePrefix = serverOverrides ? 'server-overrides/' : 'overrides/';
+    for (const entry of archive.getEntries()) {
+      if (entry.isDirectory || !entry.entryName.startsWith(overridePrefix)) continue;
+      const relative = entry.entryName.slice(overridePrefix.length);
+      if (!relative || relative.split(/[\\/]/).includes('..') || path.isAbsolute(relative)) throw new Error('Modpack contains an unsafe override path.');
+      const target = resolveSafePath(serverDir, relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, entry.getData());
+    }
+    mainWindow?.webContents.send('download:progress', {
+      status: 'completed', engine: 'Modpack', mcVersion: server.mcVersion,
+      jarName: manifest.name || 'Modrinth modpack', downloadedBytes: completed,
+      totalBytes: serverFiles.length, percent: 100
+    });
+    return { success: true, installedFiles: completed, name: manifest.name || 'Modrinth modpack' };
+  } catch (err) {
+    mainWindow?.webContents.send('download:progress', { status: 'error', engine: 'Modpack', error: err.message });
+    return { success: false, message: err.message };
+  }
+});
+
 ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fileName) => {
   const safeId = sanitizeId(serverId);
   const cfg = loadServersConfig();
