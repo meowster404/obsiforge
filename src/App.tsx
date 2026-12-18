@@ -202,10 +202,19 @@ export const App: React.FC = () => {
     setIsManagingServer(true);
     setActiveTab('config');
 
+    if (config.modpackUrl && window.mcServerAPI?.installModrinthModpack) {
+      const packResult = await window.mcServerAPI.installModrinthModpack(created.id, config.modpackUrl);
+      if (!packResult.success) {
+        notifyError(packResult.message || 'Modpack installation failed. The server was created but has not been started.');
+        return;
+      }
+      notifySuccess(`Installed modpack: ${packResult.name || 'Modrinth pack'}.`);
+    }
+
     // Install selected starter mods/plugins before starting the server.
     // The server stays stopped if any core install step fails.
     // Auto-install compatible starter mods/plugins from Modrinth if selected
-    if (starterMods.length > 0 && window.mcServerAPI?.installAddonFromUrl) {
+    if (!config.modpackUrl && starterMods.length > 0 && window.mcServerAPI?.installAddonFromUrl) {
       const verMatch = (created.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/);
       const cleanVer = verMatch ? verMatch[1] : '';
       let installedCount = 0;
