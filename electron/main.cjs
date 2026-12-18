@@ -570,8 +570,8 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       try {
         const manifestRes = await axios.get(mojangManifestUrl);
         resolvedVersion = manifestRes.data?.latest?.release || '26.3';
-      } catch {
-        resolvedVersion = '26.3';
+      } catch (err) {
+        throw new Error(`Could not resolve the latest Minecraft release: ${err.message}`);
       }
     }
 
@@ -606,7 +606,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
         if (!forgeVersion) throw new Error(`Forge has no published installer for Minecraft ${resolvedVersion}.`);
         installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${resolvedVersion}-${forgeVersion}/forge-${resolvedVersion}-${forgeVersion}-installer.jar`;
       } else {
-        const mcMatch = resolvedVersion.match(/^(\\d+)\\.(\\d+)/);
+        const mcMatch = resolvedVersion.match(/^(\d+)\\.(\d+)/);
         if (!mcMatch) throw new Error(`Invalid Minecraft version for NeoForge: ${resolvedVersion}`);
         const family = `${mcMatch[1]}.${mcMatch[2]}`;
         const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
@@ -633,7 +633,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
         throw new Error(`${engine} installer completed but did not create ${scriptName}. Check Java compatibility and installer output.`);
       }
       const jvmArgsPath = path.join(serverDir, 'user_jvm_args.txt');
-      const jvmArgsText = `-Xms${minRam}G\\n-Xmx${maxRam}G\\n`;
+      const jvmArgsText = `-Xms${minRam}G\n-Xmx${maxRam}G\n`;
       fs.writeFileSync(jvmArgsPath, jvmArgsText, 'utf8');
       try { fs.unlinkSync(installerPath); } catch {}
       mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: resolvedVersion, jarName: scriptName, percent: 100 });
@@ -848,7 +848,7 @@ async function startServerProcess(serverId) {
       const props = fs.readFileSync(propsPath, 'utf-8');
       const updated = /^prevent-proxy-connections\\s*=.*$/m.test(props)
         ? props.replace(/^prevent-proxy-connections\\s*=.*$/m, 'prevent-proxy-connections=false')
-        : `${props}\\nprevent-proxy-connections=false\\n`;
+        : `${props}\nprevent-proxy-connections=false\n`;
       fs.writeFileSync(propsPath, updated, 'utf-8');
     }
   }
@@ -2171,7 +2171,7 @@ ipcMain.handle('network:upnp-forward', async (_e, port = 25565) => {
 // =========================================================================
 ipcMain.handle('discord:update-rpc', async (_e, payload) => {
   const ipcPath = os.platform() === 'win32'
-    ? '\\\\?\\pipe\\discord-ipc-0'
+    ? '\\\\?\\pipe\discord-ipc-0'
     : path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'discord-ipc-0');
   return await new Promise((resolve) => {
     const client = net.connect(ipcPath, () => {
