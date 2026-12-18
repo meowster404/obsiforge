@@ -46,6 +46,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [javaStatus, setJavaStatus] = useState('Java runtime will be checked for this Minecraft version during setup.');
   const [localRamLimit, setLocalRamLimit] = useState(2);
   const [localMemoryInfo, setLocalMemoryInfo] = useState<{ totalMem: number; freeMem: number; cpus: number } | null>(null);
   const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
@@ -146,10 +147,28 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
           if (!auth.success) throw new Error(auth.message);
         }
       }
+      let javaPath = 'java';
+      if (hostService === 'local' && engine !== 'bedrock') {
+        const versionText = mcVersion.match(/(\\d+\\.\\d+(?:\\.\\d+)?)/)?.[1] || '1.21.4';
+        const [major, minor, patch = 0] = versionText.split('.').map(Number);
+        const requiredJavaMajor = major > 1 || minor >= 20 && patch >= 5 ? 21 : minor >= 17 ? 17 : 8;
+        setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
+        let runtimes = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
+        if (!runtimes.length) {
+          setJavaStatus(`Downloading Java ${requiredJavaMajor} for this server...`);
+          const installed = await window.mcServerAPI.installPortableJava(requiredJavaMajor);
+          if (!installed.success || !installed.javaPath) throw new Error(installed.message || `Could not install Java ${requiredJavaMajor}.`);
+          javaPath = installed.javaPath;
+        } else {
+          javaPath = runtimes[0].path;
+        }
+        setJavaStatus(`Java ${requiredJavaMajor} ready for this server.`);
+      }
       await onCreate({
         name,
         engine,
         mcVersion,
+        javaPath,
         port,
         minRam,
         maxRam,
