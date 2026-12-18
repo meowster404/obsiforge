@@ -899,7 +899,7 @@ async function startServerProcess(serverId) {
 
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
   // VPN/tailnet users must not be rejected by Mojang's ISP/AS proxy check.
-  if (server.hostService === 'tailscale') {
+  if (server.networkAccess === 'tailscale' || server.hostService === 'tailscale') {
     const propsPath = path.join(serverDir, 'server.properties');
     if (fs.existsSync(propsPath)) {
       const props = fs.readFileSync(propsPath, 'utf-8');
