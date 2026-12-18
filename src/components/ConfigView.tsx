@@ -33,7 +33,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
     if (!match) return undefined;
     const minor = Number(match[2]);
     const patch = Number(match[3] || 0);
-    return minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
+    return minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor === 17 ? 16 : minor >= 18 ? 17 : 8;
   };
 
   const requiredJavaMajor = server ? requiredJavaMajorForServer(server.mcVersion) : undefined;
@@ -681,7 +681,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
 
             <div className="text-muted" style={{ fontSize: '11px', lineHeight: '1.5', marginBottom: '12px' }}>
               * Minecraft 1.20.5+ requires Java 21.<br />
-              * Minecraft 1.17 to 1.20.4 requires Java 17.<br />
+              * Minecraft 1.17 requires Java 16; 1.18 to 1.20.4 requires Java 17.<br />
               * Minecraft 1.16.5 and below runs on Java 8 or Java 11.
             </div>
 
