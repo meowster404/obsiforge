@@ -332,6 +332,32 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
       return;
     }
 
+    if (project.project_type === 'modpack') {
+      setResolvingDependency(true);
+      setInstallStatusMsg(`Resolving server-compatible release for ${project.title}...`);
+      try {
+        const versionsRes = await axios.get(`https://api.modrinth.com/v2/project/${project.project_id}/version`);
+        const cleanVersion = extractCleanMcVersion(server.mcVersion);
+        const compatible = (versionsRes.data || []).find((version: any) => {
+          const hasMinecraft = !cleanVersion || version.game_versions?.includes(cleanVersion);
+          const hasLoader = !version.loaders?.length || version.loaders.includes(server.engine);
+          return hasMinecraft && hasLoader && version.files?.some((file: any) => file.filename?.endsWith('.mrpack'));
+        });
+        if (!compatible) throw new Error(`No modpack release matches Minecraft ${cleanVersion} and ${server.engine}.`);
+        const packFile = compatible.files.find((file: any) => file.primary && file.filename?.endsWith('.mrpack'))
+          || compatible.files.find((file: any) => file.filename?.endsWith('.mrpack'));
+        const result = await window.mcServerAPI.installModrinthModpack(server.id, packFile.url);
+        if (!result.success) throw new Error(result.message || 'Modpack installation failed.');
+        setInstallStatusMsg(`Installed ${result.name || project.title} with ${result.installedFiles || 0} server files.`);
+        await loadInstalledAddons();
+      } catch (error: any) {
+        setInstallStatusMsg(`Modpack install failed: ${error.message}`);
+      } finally {
+        setResolvingDependency(false);
+      }
+      return;
+    }
+
     if (project.project_id.startsWith('cf:')) {
       setResolvingDependency(true);
       setInstallStatusMsg(`Finding a compatible CurseForge file for "${project.title}"...`);
