@@ -2075,7 +2075,7 @@ try {
 // JAVA RUNTIME MANAGEMENT (PORTABLE ADOPTIUM TEMURIN + WINGET)
 // =========================================================================
 ipcMain.handle('java:install-portable', async (_e, majorVersion = 21) => {
-  const ver = [8, 11, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
+  const ver = [8, 11, 16, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
   const runtimesDir = path.join(DATA_DIR, 'runtimes', `java-${ver}`);
   fs.mkdirSync(runtimesDir, { recursive: true });
 
