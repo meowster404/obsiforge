@@ -324,9 +324,24 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
   };
   const check = checks[provider];
   if (!check) return { success: false, message: 'Unsupported cloud provider.' };
+  let savedCredentials = {};
+  try {
+    if (fs.existsSync(OCI_CREDENTIALS_FILE) && isSecureOsStorageAvailable(safeStorage).available) {
+      const encoded = fs.readFileSync(OCI_CREDENTIALS_FILE, 'utf8').trim();
+      if (encoded) savedCredentials = JSON.parse(safeStorage.decryptString(Buffer.from(encoded, 'base64')));
+    }
+  } catch (error) {
+    return { success: false, message: 'Could not read encrypted provider credentials: ' + error.message };
+  }
+  const env = { ...process.env };
+  if (provider === 'aws') {
+    if (savedCredentials.awsAccessKeyId) env.AWS_ACCESS_KEY_ID = savedCredentials.awsAccessKeyId;
+    if (savedCredentials.awsSecretAccessKey) env.AWS_SECRET_ACCESS_KEY = savedCredentials.awsSecretAccessKey;
+    if (savedCredentials.region) env.AWS_DEFAULT_REGION = savedCredentials.region;
+  }
   const result = spawnSync(check.command, check.args, {
     encoding: 'utf8', timeout: 12000, windowsHide: true,
-    shell: process.platform === 'win32'
+    shell: process.platform === 'win32', env
   });
   if (result.error) {
     return { success: false, message: `${check.label} is not installed or could not be started. Install it and sign in before creating a cloud server.` };
