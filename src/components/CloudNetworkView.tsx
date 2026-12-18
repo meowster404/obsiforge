@@ -399,7 +399,7 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
               {tailscaleStatus && !tailscaleStatus.installed && <div style={{ marginTop: '8px' }}>
                 <div className="text-muted" style={{ fontSize: '11px', marginBottom: '5px' }}>Install command for {tailscaleStatus.platform === 'darwin' ? 'macOS' : tailscaleStatus.platform === 'win32' ? 'Windows' : 'Linux'}:</div>
                 <code style={{ display: 'block', padding: '8px', overflowWrap: 'anywhere' }}>{tailscaleStatus.installCommand}</code>
-                {tailscaleStatus.platform === 'darwin' && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>After installation, open the Tailscale app and sign in. The Linux shell installer is not used on macOS.</div>}
+                {tailscaleStatus.platform === 'darwin' && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>After installation, open the Tailscale app and sign in. The Linux shell installer is not used on macOS. If Homebrew is unavailable, install the macOS app from tailscale.com/download/mac.</div>}
               </div>}
               {tailscaleStatus?.installed && !tailscaleStatus.connected && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>Run <code>tailscale up</code> (or sign in through the macOS app), then refresh the status.</div>}
               <button type="button" className="cli-btn cli-btn-muted" style={{ marginTop: '8px' }} onClick={() => window.mcServerAPI.getTailscaleStatus().then(setTailscaleStatus)}>Refresh status</button>
