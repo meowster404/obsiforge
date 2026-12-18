@@ -23,7 +23,7 @@ try {
 } catch {}
 let SERVERS_DIR = path.join(DATA_DIR, 'servers');
 let CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
-const OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
+let OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
 
 // Ensure directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -267,6 +267,7 @@ ipcMain.handle('storage:choose-location', async () => {
     fs.writeFileSync(STORAGE_CONFIG_FILE, JSON.stringify({ dataDir: nextDataDir }, null, 2));
     const previousDataDir = DATA_DIR;
     DATA_DIR = nextDataDir; SERVERS_DIR = nextServersDir; CONFIG_FILE = nextConfigFile;
+    OCI_CREDENTIALS_FILE = path.join(nextDataDir, 'oci-credentials.enc');
     if (previousDataDir !== nextDataDir) {
       try { fs.rmSync(previousDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
       catch (cleanupError) { console.warn('Old server data cleanup deferred:', cleanupError); }
