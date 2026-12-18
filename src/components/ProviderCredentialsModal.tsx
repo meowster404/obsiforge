@@ -147,6 +147,11 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Access Key ID (Optional)</label>
                 <input type="text" className="cli-input" placeholder="AKIA..." value={config.awsAccessKeyId || ''} onChange={(e) => setConfig({ ...config, awsAccessKeyId: e.target.value })} />
               </div>
+              <div>
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Secret Access Key</label>
+                <input type="password" className="cli-input" placeholder="Secret access key" value={config.awsSecretAccessKey || ''} onChange={(e) => setConfig({ ...config, awsSecretAccessKey: e.target.value })} />
+              </div>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Credentials are encrypted locally. AWS CLI must also be installed for authentication validation and AWS operations.</p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
                   <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default AWS Region</label>
