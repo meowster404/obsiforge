@@ -506,7 +506,9 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   // Previously this ran in the background, so users could start a server before server.jar existed.
   if (serverData.downloadEngine) {
     try {
-      await downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion);
+      const installedEngine = await downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion, newServer.javaPath, newServer.minRam, newServer.maxRam);
+      newServer.launchMode = installedEngine.launchMode;
+      newServer.launchFile = installedEngine.launchFile;
     } catch (err) {
       try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
       throw new Error(`Could not install ${newServer.engine} server software: ${err.message}`);
@@ -531,7 +533,7 @@ ipcMain.handle('server:apply-anticheat-shield', async (_e, serverId) => {
   }
 });
 
-async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
+async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath = 'java', minRam = 2, maxRam = 4) {
   const targetPath = path.join(serverDir, jarName);
   try {
     mainWindow?.webContents.send('download:progress', { status: 'resolving', engine, mcVersion, percent: 5 });
@@ -573,6 +575,47 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       const installerRes = await axios.get(`${fabricMetaUrl}/installer`);
       const latestInstaller = installerRes.data[0]?.version || '1.0.1';
       downloadUrl = `${fabricMetaUrl}/loader/${resolvedVersion}/${latestLoader}/${latestInstaller}/server/jar`;
+    } else if (engine === 'forge' || engine === 'neoforge') {
+      let installerUrl = '';
+      if (engine === 'forge') {
+        const promotions = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+        const promo = promotions.data?.promos || {};
+        const forgeVersion = promo[`${resolvedVersion}-recommended`] || promo[`${resolvedVersion}-latest`];
+        if (!forgeVersion) throw new Error(`Forge has no published installer for Minecraft ${resolvedVersion}.`);
+        installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${resolvedVersion}-${forgeVersion}/forge-${resolvedVersion}-${forgeVersion}-installer.jar`;
+      } else {
+        const mcMatch = resolvedVersion.match(/^(\\d+)\\.(\\d+)/);
+        if (!mcMatch) throw new Error(`Invalid Minecraft version for NeoForge: ${resolvedVersion}`);
+        const family = `${mcMatch[1]}.${mcMatch[2]}`;
+        const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+        const versionsList = Array.isArray(versionsRes.data) ? versionsRes.data : (versionsRes.data?.versions || []);
+        const candidates = versionsList.filter(v => String(v).startsWith(family + '.')).sort((a, b) => {
+          const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+          for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+          return 0;
+        });
+        const neoVersion = candidates[candidates.length - 1];
+        if (!neoVersion) throw new Error(`NeoForge has no published installer for Minecraft ${resolvedVersion}.`);
+        installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar`;
+      }
+      const installerPath = path.join(serverDir, `${engine}-installer.jar`);
+      const installerRes = await axios.get(installerUrl, { responseType: 'arraybuffer', timeout: 120000 });
+      fs.writeFileSync(installerPath, Buffer.from(installerRes.data));
+      const install = spawnSync(javaPath || 'java', ['-jar', installerPath, '--installServer'], {
+        cwd: serverDir, encoding: 'utf8', timeout: 180000, windowsHide: true
+      });
+      if (install.error) throw new Error(`Could not run the ${engine} installer: ${install.error.message}. Install a compatible Java runtime and retry.`);
+      if (install.status !== 0) throw new Error(`${engine} installer failed: ${(install.stderr || install.stdout || 'Unknown installer error').slice(-1200)}`);
+      const scriptName = os.platform() === 'win32' ? 'run.bat' : 'run.sh';
+      if (!fs.existsSync(path.join(serverDir, scriptName))) {
+        throw new Error(`${engine} installer completed but did not create ${scriptName}. Check Java compatibility and installer output.`);
+      }
+      const jvmArgsPath = path.join(serverDir, 'user_jvm_args.txt');
+      const jvmArgsText = `-Xms${minRam}G\\n-Xmx${maxRam}G\\n`;
+      fs.writeFileSync(jvmArgsPath, jvmArgsText, 'utf8');
+      try { fs.unlinkSync(installerPath); } catch {}
+      mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: resolvedVersion, jarName: scriptName, percent: 100 });
+      return { launchMode: 'script', launchFile: scriptName };
     } else if (engine === 'vanilla') {
       const manifestRes = await axios.get(mojangManifestUrl);
       const versionObj = manifestRes.data.versions.find(v => v.id === resolvedVersion) || manifestRes.data.versions[0];
@@ -591,7 +634,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       zip.extractAllTo(serverDir, true);
       try { fs.unlinkSync(bdsZipPath); } catch {}
       mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', percent: 100 });
-      return;
+      return { launchMode: 'native', launchFile: 'bedrock_server.exe' };
     }
 
     if (!downloadUrl) {
@@ -664,6 +707,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       status: 'completed', engine, mcVersion: resolvedVersion, jarName,
       downloadedBytes, totalBytes: downloadedBytes, percent: 100
     });
+    return { launchMode: 'jar', launchFile: jarName };
   } catch (err) {
     console.error('Engine download failed:', err);
     mainWindow?.webContents.send('download:progress', { status: 'error', engine, error: err.message });
@@ -787,11 +831,11 @@ async function startServerProcess(serverId) {
     }
   }
   const isBedrock = server.engine === 'bedrock';
-  const safeJarName = isBedrock ? 'bedrock_server.exe' : path.basename(server.jarFile || 'server.jar');
-  const jarPath = resolveSafePath(serverDir, safeJarName);
-
-  if (!fs.existsSync(jarPath)) {
-    return { success: false, message: `Server executable "${safeJarName}" not found. Please wait for download or place binary.` };
+  const launchMode = server.launchMode || (isBedrock ? 'native' : 'jar');
+  const launchFile = path.basename(server.launchFile || (isBedrock ? 'bedrock_server.exe' : server.jarFile || 'server.jar'));
+  const launchPath = resolveSafePath(serverDir, launchFile);
+  if (!fs.existsSync(launchPath)) {
+    return { success: false, message: `Server launch file "${launchFile}" is missing. Reinstall the server software from its configuration or restore the file.` };
   }
 
   // Ensure EULA is accepted
@@ -799,8 +843,8 @@ async function startServerProcess(serverId) {
     fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
   }
 
-  const jvmArgs = isBedrock ? [] : buildJvmArgs(server);
-  let javaExec = isBedrock ? jarPath : (server.javaPath || 'java');
+  const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
+  let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
 
   // Auto-fallback to app-managed portable Java runtime if 'java' is not on system PATH
   if (!isBedrock && javaExec === 'java') {
@@ -831,9 +875,20 @@ async function startServerProcess(serverId) {
   notifyStatus(safeId, 'starting');
 
   try {
-    const child = spawn(javaExec, jvmArgs, {
+    let command = javaExec;
+    let commandArgs = jvmArgs;
+    if (launchMode === 'script') {
+      // Forge/NeoForge own their classpath and JVM argument files; invoke the
+      // generated platform launcher instead of assuming a server.jar exists.
+      command = os.platform() === 'win32' ? 'cmd.exe' : '/bin/sh';
+      commandArgs = os.platform() === 'win32'
+        ? ['/d', '/s', '/c', launchFile, 'nogui']
+        : [launchFile, 'nogui'];
+    }
+    const child = spawn(command, commandArgs, {
       cwd: serverDir,
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
     });
 
     session.process = child;
