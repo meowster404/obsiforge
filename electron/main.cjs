@@ -1607,7 +1607,9 @@ ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fil
   const safeId = sanitizeId(serverId);
   const cfg = loadServersConfig();
   const server = cfg.servers.find(s => s.id === safeId);
-  const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server?.engine || '');
+  if (!server) throw new Error('Server not found.');
+  if (typeof downloadUrl !== 'string' || !/^https:\/\//i.test(downloadUrl)) throw new Error('Addon download URL must use HTTPS.');
+  const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server.engine);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
   const targetDir = resolveSafePath(serverDir, isPluginEngine ? 'plugins' : 'mods');
 
