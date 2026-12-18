@@ -262,6 +262,12 @@ ipcMain.handle('storage:choose-location', async () => {
       }
       if (!fs.existsSync(targetDir)) throw new Error('Migration verification failed for server ' + server.name);
       server.serverDir = targetDir;
+      if (server.javaPath && path.isAbsolute(server.javaPath)) {
+        const oldRuntimeRoot = path.join(DATA_DIR, 'runtimes') + path.sep;
+        if (server.javaPath.startsWith(oldRuntimeRoot)) {
+          server.javaPath = path.join(nextDataDir, path.relative(DATA_DIR, server.javaPath));
+        }
+      }
     }
     fs.writeFileSync(nextConfigFile, JSON.stringify(copiedConfig, null, 2));
     fs.writeFileSync(STORAGE_CONFIG_FILE, JSON.stringify({ dataDir: nextDataDir }, null, 2));
