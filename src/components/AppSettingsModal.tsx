@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Palette, Type, HardDrive, Wrench, Download, Check } from 'lucide-react';
 import { AppPreferences, THEME_PRESETS, applyAppPreferences } from '../utils/appPreferences';
 
@@ -21,6 +21,13 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<AppPreferences>(prefs);
   const [saved, setSaved] = useState(false);
+  const [serverDataDir, setServerDataDir] = useState('');
+  const [storageMessage, setStorageMessage] = useState('');
+
+  useEffect(() => {
+    if (!isOpen || !window.mcServerAPI?.getStorageLocation) return;
+    window.mcServerAPI.getStorageLocation().then(location => setServerDataDir(location.dataDir)).catch(() => {});
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -122,6 +129,25 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Server Storage Location */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', padding: '12px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600 }}>
+              <HardDrive size={14} color="var(--amethyst)" /> Minecraft Server Storage
+            </div>
+            <div className="text-muted" style={{ fontSize: '11px' }}>Choose a drive or folder for server worlds, files, backups and managed Java runtimes. Existing ObsiForge data is migrated and verified before the old copy is removed.</div>
+            <input type="text" className="cli-input" value={serverDataDir} readOnly />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" className="cli-btn cli-btn-muted" onClick={async () => {
+                const result = await window.mcServerAPI.chooseStorageLocation();
+                if (result.success && result.dataDir) {
+                  setServerDataDir(result.dataDir);
+                  setStorageMessage(result.message || `Migrated ${result.migratedServers || 0} server(s).`);
+                } else if (!result.cancelled) setStorageMessage(result.message || 'Storage migration failed.');
+              }}>Choose Folder &amp; Migrate</button>
+              {storageMessage && <span className="text-muted" style={{ fontSize: '11px' }}>{storageMessage}</span>}
             </div>
           </div>
 
