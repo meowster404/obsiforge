@@ -238,11 +238,10 @@ ipcMain.handle('storage:choose-location', async () => {
   const nextConfigFile = path.join(nextDataDir, 'servers.json');
   try {
     fs.mkdirSync(nextDataDir, { recursive: true });
-    if (fs.existsSync(CONFIG_FILE)) fs.copyFileSync(CONFIG_FILE, nextConfigFile);
-    if (fs.existsSync(SERVERS_DIR)) {
-      fs.mkdirSync(nextServersDir, { recursive: true });
-      fs.cpSync(SERVERS_DIR, nextServersDir, { recursive: true, force: true, errorOnExist: false });
-    }
+    // Copy the complete ObsiForge data directory (servers, backups, runtimes and encrypted credentials).
+    if (fs.existsSync(DATA_DIR)) fs.cpSync(DATA_DIR, nextDataDir, { recursive: true, force: true, errorOnExist: false });
+    fs.mkdirSync(nextServersDir, { recursive: true });
+    if (!fs.existsSync(nextConfigFile)) fs.writeFileSync(nextConfigFile, JSON.stringify({ servers: [] }, null, 2));
     const copiedConfig = JSON.parse(fs.readFileSync(nextConfigFile, 'utf8'));
     for (const server of (copiedConfig.servers || [])) {
       if (!fs.existsSync(path.join(nextServersDir, sanitizeId(server.id)))) throw new Error('Migration verification failed for server ' + server.name);
