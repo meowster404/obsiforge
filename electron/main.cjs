@@ -233,6 +233,28 @@ ipcMain.handle('system:get-info', async () => {
   };
 });
 
+ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
+  const checks = {
+    aws: { command: 'aws', args: ['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text'], label: 'AWS CLI' },
+    gcp: { command: 'gcloud', args: ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'], label: 'Google Cloud CLI' },
+    azure: { command: 'az', args: ['account', 'show', '--query', 'id', '--output', 'tsv'], label: 'Azure CLI' }
+  };
+  const check = checks[provider];
+  if (!check) return { success: false, message: 'Unsupported cloud provider.' };
+  const result = spawnSync(check.command, check.args, {
+    encoding: 'utf8', timeout: 12000, windowsHide: true,
+    shell: process.platform === 'win32'
+  });
+  if (result.error) {
+    return { success: false, message: `${check.label} is not installed or could not be started. Install it and sign in before creating a cloud server.` };
+  }
+  const account = String(result.stdout || '').trim();
+  if (result.status !== 0 || !account) {
+    return { success: false, message: `No active ${provider.toUpperCase()} account found. Sign in with the provider CLI and retry.` };
+  }
+  return { success: true, account, message: `Authenticated with ${provider.toUpperCase()} account ${account}.` };
+});
+
 ipcMain.handle('system:detect-java', async () => {
   return scanJavaRuntimes();
 });
