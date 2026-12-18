@@ -940,22 +940,10 @@ async function startServerProcess(serverId) {
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
   let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
 
-  // Auto-fallback to app-managed portable Java runtime if 'java' is not on system PATH
-  if (!isBedrock && javaExec === 'java') {
-    const runtimesBase = path.join(DATA_DIR, 'runtimes');
-    if (fs.existsSync(runtimesBase)) {
-      const targetBin = os.platform() === 'win32' ? 'java.exe' : 'java';
-      const findPortable = (dir) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, entry.name);
-          if (entry.isFile() && entry.name.toLowerCase() === targetBin && path.basename(dir).toLowerCase() === 'bin') return full;
-          if (entry.isDirectory()) { const r = findPortable(full); if (r) return r; }
-        }
-        return null;
-      };
-      const found = findPortable(runtimesBase);
-      if (found) javaExec = found;
-    }
+  // Java is selected per server during creation. Do not silently substitute a
+  // different globally detected runtime for an older server's configured version.
+  if (!isBedrock && server.javaPath && server.javaPath !== 'java' && !fs.existsSync(server.javaPath)) {
+    return { success: false, message: `The configured Java runtime for this server is missing: ${server.javaPath}. Reinstall or select the correct Java version in server settings.` };
   }
 
   const session = {
