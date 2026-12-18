@@ -1833,24 +1833,23 @@ ipcMain.handle('server:get-tunnel-info', async (_e, serverId) => {
 });
 
 ipcMain.handle('tunnel:start-playit', async () => {
-  if (playitProcess) {
-    return { success: true, message: 'Playit is already running' };
-  }
-  try {
-    playitProcess = spawn('playit', [], { stdio: ['pipe', 'pipe', 'pipe'] });
-    playitProcess.stdout.on('data', (data) => {
-      mainWindow?.webContents.send('tunnel:log', data.toString());
+  if (playitProcess) return { success: true, message: 'Playit tunnel is already running.' };
+  return await new Promise(resolve => {
+    let settled = false;
+    const child = spawn('playit', [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const finish = result => { if (!settled) { settled = true; resolve(result); } };
+    child.once('spawn', () => {
+      playitProcess = child;
+      child.stdout.on('data', data => mainWindow?.webContents.send('tunnel:log', data.toString()));
+      child.stderr.on('data', data => mainWindow?.webContents.send('tunnel:log', data.toString()));
+      child.once('close', () => { if (playitProcess === child) playitProcess = null; });
+      finish({ success: true });
     });
-    playitProcess.stderr.on('data', (data) => {
-      mainWindow?.webContents.send('tunnel:log', data.toString());
-    });
-    playitProcess.on('close', () => {
+    child.once('error', err => {
       playitProcess = null;
+      finish({ success: false, message: err.code === 'ENOENT' ? 'Playit CLI is not installed or not on PATH. Install the Playit agent and sign in first.' : err.message });
     });
-    return { success: true };
-  } catch {
-    return { success: false, message: 'playit command not found on PATH. Please install playit.gg CLI.' };
-  }
+  });
 });
 
 ipcMain.handle('tunnel:stop-playit', async () => {
