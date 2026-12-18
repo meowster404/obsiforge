@@ -165,7 +165,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       }
       let javaPath = 'java';
       if (hostService === 'local' && engine !== 'bedrock') {
-        const versionText = mcVersion.match(/(\\d+\\.\\d+(?:\\.\\d+)?)/)?.[1] || '1.21.4';
+        const versionText = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || '1.21.4';
         const [, minor, patch = 0] = versionText.split('.').map(Number);
         const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
         setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
