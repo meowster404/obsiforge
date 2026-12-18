@@ -108,6 +108,9 @@ export interface WorldInfo {
 
 export interface McServerAPI {
   getSystemInfo: () => Promise<SystemInfo>;
+  getTailscaleStatus: () => Promise<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string }>;
+  getStorageLocation: () => Promise<{ dataDir: string; defaultDataDir: string }>;
+  chooseStorageLocation: () => Promise<{ success: boolean; cancelled?: boolean; dataDir?: string; migratedServers?: number; message?: string }>;
   checkCloudCredentials: (provider: 'aws' | 'gcp' | 'azure') => Promise<{ success: boolean; account?: string; message: string }>;
   detectJavaRuntimes: () => Promise<JavaRuntime[]>;
   openExternalUrl: (url: string) => Promise<boolean>;
