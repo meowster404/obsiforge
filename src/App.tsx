@@ -202,6 +202,8 @@ export const App: React.FC = () => {
     setIsManagingServer(true);
     setActiveTab('config');
 
+    // Install selected starter mods/plugins before starting the server.
+    // The server stays stopped if any core install step fails.
     // Auto-install compatible starter mods/plugins from Modrinth if selected
     if (starterMods.length > 0 && window.mcServerAPI?.installAddonFromUrl) {
       const verMatch = (created.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/);
@@ -237,6 +239,9 @@ export const App: React.FC = () => {
       if (installedCount > 0) notifySuccess(`Installed ${installedCount} starter mod(s) for ${created.name}.`);
       if (failedMods.length > 0) notifyError(`Could not install starter mod(s): ${failedMods.join(', ')}`);
     }
+    const startResult = await window.mcServerAPI.startServer(created.id);
+    if (!startResult.success) notifyError(startResult.message || 'Server was created, but automatic startup failed. You can start it from the server dashboard.');
+    else notifySuccess(`${created.name} is installed and starting.`);
   };
 
   const handleDeleteServer = async (serverId: string) => {
@@ -248,9 +253,14 @@ export const App: React.FC = () => {
     });
     if (!ok) return;
     try {
-      await window.mcServerAPI.deleteServer(serverId);
-    } catch (err) {
-      console.warn('Delete server warning (force updating local state):', err);
+      const deleted = await window.mcServerAPI.deleteServer(serverId);
+      if (!deleted) {
+        notifyError('Server files could not be fully deleted. The server remains in your list so you can retry.');
+        return;
+      }
+    } catch (err: any) {
+      notifyError(err.message || 'Server deletion failed. Your server remains in the list.');
+      return;
     }
     setServers(prev => {
       const updated = prev.filter(s => s.id !== serverId);
