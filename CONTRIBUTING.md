@@ -47,7 +47,7 @@ Thank you for your interest in contributing to **ObsiForge**! Whether you're fix
    ```bash
    cp .env.example .env
    ```
-   Fill in your Neon PostgreSQL connection string (`VITE_NEON_DATABASE_URL`) and optional keys (such as `VITE_CURSEFORGE_API_KEY`).
+   Set `VITE_API_URL` to your deployed ObsiForge API (see `backend/`) and add optional keys (such as `VITE_CURSEFORGE_API_KEY`). Never put the database URL in a `VITE_` variable; it belongs only on the API server.
 
 3. **Run locally**:
    ```bash

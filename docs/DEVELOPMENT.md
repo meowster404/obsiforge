@@ -36,7 +36,7 @@ Cloud provider credentials and external service configuration are not required f
 
 You do not need Oracle Cloud, AWS, GCP, Azure, Neon DB, or CurseForge keys to work on ObsiForge:
 
-- **Authentication & cloud sync**: Account registration and login use Neon Postgres and require `VITE_NEON_DATABASE_URL` (or a database URL configured in App Settings). Without a database connection, those account features are unavailable; do not assume a built-in local administrator account.
+- **Authentication & cloud sync**: Account registration and login go through the ObsiForge API in `backend/` (a Vercel-hosted API that holds the Neon `DATABASE_URL` and `JWT_SECRET` as server-side secrets). The app only needs the public `VITE_API_URL`. Without a reachable API, those account features are unavailable; do not assume a built-in local administrator account.
 - **Cloud Providers**: `CloudNetworkView.tsx` and `ProviderCredentialsModal.tsx` render configuration forms and generate CLI/firewall scripts locally. You can test UI state, validation, and persistence without provisioning live VMs.
 - **Mod Browsing**: Modrinth endpoints work without an API key; CurseForge requests gracefully fall back or prompt for an optional key in App Settings.
 - **Mock Browser Preview**: When running `npm run dev:vite` in a standalone browser without Electron, `src/utils/mockAPI.ts` provides fallback stubs so UI layout and contrast can be inspected directly at `http://localhost:5173`.

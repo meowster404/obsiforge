@@ -1,5 +1,5 @@
-import { neon } from '@neondatabase/serverless';
-import { hashPassword, generateSalt, encryptSecret, decryptSecret } from '../utils/crypto';
+import { encryptSecret, decryptSecret } from '../utils/crypto';
+import { ENDPOINTS } from '../config/endpoints';
 
 export interface ObsiUser {
   id: number;
@@ -83,12 +83,19 @@ export function generateObsiForgeAddress(serverName?: string, baseDomain: string
 }
 
 const STORAGE_KEYS = {
-  NEON_URL: 'obsiforge_neon_db_url',
+  API_URL: 'obsiforge_api_url',
   AUTH_SESSION: 'obsiforge_auth_session',
-  FAILED_ATTEMPTS: 'obsiforge_failed_attempts',
+  AUTH_TOKEN: 'obsiforge_auth_token',
   LOCAL_OCI_CONFIG: 'obsiforge_oci_gui_config'
 };
 
+type ApiResult<T = Record<string, any>> = { ok: boolean; status: number; data: T & { success?: boolean; message?: string } };
+
+/**
+ * Client for the ObsiForge API (see /backend). The desktop app never talks to the
+ * database directly: the database URL lives only on the API server.
+ * Method names are unchanged from the previous direct-to-Neon implementation.
+ */
 class NeonAuthService {
   private sessionMasterKey: string | null = null;
   private lastCloudSyncError: string | null = null;
@@ -105,141 +112,93 @@ class NeonAuthService {
     return this.sessionMasterKey;
   }
 
-  private getDbUrl(): string {
+  // ---------- API plumbing ----------
+  private getApiUrl(): string {
     return (
-      localStorage.getItem(STORAGE_KEYS.NEON_URL) ||
-      (import.meta as any).env?.VITE_NEON_DATABASE_URL ||
-      (import.meta as any).env?.DATABASE_URL ||
+      localStorage.getItem(STORAGE_KEYS.API_URL) ||
+      ENDPOINTS.API_BASE_URL ||
       ''
-    );
+    ).replace(/\/+$/, '');
   }
 
-  public setDbUrl(url: string) {
-    localStorage.setItem(STORAGE_KEYS.NEON_URL, url.trim());
+  /** Lets self-hosters point the app at their own API deployment. */
+  public setApiUrl(url: string) {
+    const trimmed = url.trim().replace(/\/+$/, '');
+    if (trimmed) localStorage.setItem(STORAGE_KEYS.API_URL, trimmed);
+    else localStorage.removeItem(STORAGE_KEYS.API_URL);
   }
 
+  /** Kept for backwards compatibility: true when an API endpoint is configured. */
   public isNeonConfigured(): boolean {
-    return Boolean(this.getDbUrl());
+    return Boolean(this.getApiUrl());
   }
 
-  private getClient() {
-    const url = this.getDbUrl();
-    if (!url) throw new Error('Neon Database connection string is not configured.');
-    return neon(url);
+  private getToken(): string | null {
+    return localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
+  }
+
+  private async api<T = Record<string, any>>(method: string, path: string, body?: unknown, auth = true): Promise<ApiResult<T>> {
+    const base = this.getApiUrl();
+    if (!base) throw new Error('ObsiForge API URL is not configured.');
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (auth) {
+      const token = this.getToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    let res: Response;
+    try {
+      res = await fetch(base + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+    } catch {
+      throw new Error('Cannot reach the ObsiForge server. Check your internet connection.');
+    }
+    let data: any = {};
+    try {
+      data = await res.json();
+    } catch {}
+    if (res.status === 401 && auth && this.getToken()) {
+      // Token expired or revoked: drop the session so the login screen shows again.
+      this.sessionMasterKey = null;
+      localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+      localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+    }
+    return { ok: res.ok, status: res.status, data };
   }
 
   /**
-   * Tests connection to Neon DB
+   * Checks that the API is reachable.
    */
   public async testConnection(): Promise<{ success: boolean; message: string; version?: string }> {
     try {
-      const sql = this.getClient();
-      const res = await sql`SELECT version(), current_database() as db_name`;
-      if (res && res.length > 0) {
-        return {
-          success: true,
-          message: `Connected successfully to Neon DB [${res[0].db_name}]`,
-          version: res[0].version
-        };
-      }
-      return { success: false, message: 'No response from database' };
+      const r = await this.api('GET', '/health', undefined, false);
+      return r.ok
+        ? { success: true, message: 'Connected to ObsiForge API', version: r.data.service }
+        : { success: false, message: r.data.message || 'API returned an error' };
     } catch (err: any) {
       return { success: false, message: err.message || 'Connection failed' };
     }
   }
 
   /**
-   * 1-Click Schema Initializer for Neon DB
+   * The API creates its own tables on first request; nothing to do client-side.
+   * Kept so existing callers keep working.
    */
   public async initializeSchema(): Promise<{ success: boolean; message: string }> {
-    try {
-      const sql = this.getClient();
-
-      // Create users table
-      await sql`
-        CREATE TABLE IF NOT EXISTS obsiforge_users (
-          id SERIAL PRIMARY KEY,
-          username VARCHAR(64) UNIQUE NOT NULL,
-          email VARCHAR(128) UNIQUE NOT NULL,
-          password_hash VARCHAR(128) NOT NULL,
-          salt VARCHAR(64) NOT NULL,
-          role VARCHAR(32) DEFAULT 'operator',
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          last_login TIMESTAMP,
-          is_active BOOLEAN DEFAULT TRUE
-        );
-      `;
-
-      // Create audit logs table
-      await sql`
-        CREATE TABLE IF NOT EXISTS obsiforge_audit_logs (
-          id SERIAL PRIMARY KEY,
-          username VARCHAR(64) NOT NULL,
-          action VARCHAR(64) NOT NULL,
-          details TEXT,
-          ip_address VARCHAR(45),
-          timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-      `;
-
-      // Create cloud configs table
-      await sql`
-        CREATE TABLE IF NOT EXISTS obsiforge_cloud_configs (
-          id SERIAL PRIMARY KEY,
-          username VARCHAR(64) NOT NULL,
-          config_name VARCHAR(64) DEFAULT 'oracle_cloud',
-          encrypted_payload TEXT NOT NULL,
-          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE(username, config_name)
-        );
-      `;
-
-      return { success: true, message: 'ObsiForge tables initialized successfully in Neon DB!' };
-    } catch (err: any) {
-      return { success: false, message: 'Schema init error: ' + err.message };
-    }
+    const t = await this.testConnection();
+    return { success: t.success, message: t.success ? 'ObsiForge API is ready.' : t.message };
   }
 
-  /**
-   * Brute force check: locks out user if too many failed attempts in last 15 min
-   */
-  private checkBruteForceLockout(): { locked: boolean; remainingMinutes?: number } {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.FAILED_ATTEMPTS);
-      if (!raw) return { locked: false };
-      const data = JSON.parse(raw);
-      if (data.count >= 5) {
-        const timeDiffMs = Date.now() - data.lastFailed;
-        const lockDurationMs = 15 * 60 * 1000;
-        if (timeDiffMs < lockDurationMs) {
-          const remainingMinutes = Math.ceil((lockDurationMs - timeDiffMs) / 60000);
-          return { locked: true, remainingMinutes };
-        } else {
-          // Lockout expired
-          localStorage.removeItem(STORAGE_KEYS.FAILED_ATTEMPTS);
-        }
-      }
-    } catch {}
-    return { locked: false };
+  // ---------- auth ----------
+  private applyAuth(token: string, user: ObsiUser, password: string) {
+    localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
+    this.setSession(user);
+    this.sessionMasterKey = password;
   }
 
-  private recordFailedAttempt() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.FAILED_ATTEMPTS);
-      const data = raw ? JSON.parse(raw) : { count: 0, lastFailed: 0 };
-      data.count += 1;
-      data.lastFailed = Date.now();
-      localStorage.setItem(STORAGE_KEYS.FAILED_ATTEMPTS, JSON.stringify(data));
-    } catch {}
-  }
-
-  private clearFailedAttempts() {
-    localStorage.removeItem(STORAGE_KEYS.FAILED_ATTEMPTS);
-  }
-
-  /**
-   * Register a new user in Neon DB
-   */
   public async registerUser(username: string, email: string, password: string): Promise<{ success: boolean; user?: ObsiUser; message?: string }> {
     if (!username || !email || !password) {
       return { success: false, message: 'All registration fields are required.' };
@@ -247,119 +206,39 @@ class NeonAuthService {
     if (password.length < 8) {
       return { success: false, message: 'Password must be at least 8 characters long.' };
     }
-
     try {
-      const sql = this.getClient();
-      const salt = generateSalt();
-      const passHash = await hashPassword(password, salt);
-
-      // Check if first user - grant owner role if table is empty
-      const countRes = await sql`SELECT count(*) as total FROM obsiforge_users`;
-      const isFirst = parseInt(countRes[0]?.total || '0', 10) === 0;
-      const role = isFirst ? 'owner' : 'operator';
-
-      const insertRes = await sql`
-        INSERT INTO obsiforge_users (username, email, password_hash, salt, role)
-        VALUES (${username.trim()}, ${email.trim().toLowerCase()}, ${passHash}, ${salt}, ${role})
-        RETURNING id, username, email, role, created_at;
-      `;
-
-      if (insertRes && insertRes.length > 0) {
-        const row = insertRes[0];
-        const user: ObsiUser = {
-          id: row.id,
-          username: row.username,
-          email: row.email,
-          role: row.role,
-          createdAt: row.created_at
-        };
-
-        this.setSession(user);
-        this.sessionMasterKey = password;
-        await this.logAuditEvent(user.username, 'USER_REGISTER', `Account created with role [${role}]`);
-        return { success: true, user };
+      const r = await this.api<{ token: string; user: ObsiUser }>('POST', '/auth/register', { username, email, password }, false);
+      if (r.ok && r.data.success && r.data.user) {
+        this.applyAuth(r.data.token, r.data.user, password);
+        return { success: true, user: r.data.user };
       }
-      return { success: false, message: 'Registration failed.' };
+      return { success: false, message: r.data.message || 'Registration failed.' };
     } catch (err: any) {
-      if (err.message?.includes('duplicate key') || err.message?.includes('unique constraint')) {
-        return { success: false, message: 'Username or email already exists in ObsiForge database.' };
-      }
       return { success: false, message: err.message };
     }
   }
 
-  /**
-   * Log in user
-   */
   public async loginUser(usernameOrEmail: string, password: string): Promise<{ success: boolean; user?: ObsiUser; message?: string }> {
-    const lockout = this.checkBruteForceLockout();
-    if (lockout.locked) {
-      return {
-        success: false,
-        message: `SECURITY ALERT: Account locked due to 5 failed attempts. Please retry in ${lockout.remainingMinutes} minutes.`
-      };
-    }
-
     try {
-      const sql = this.getClient();
-      const identifier = usernameOrEmail.trim();
-
-      const users = await sql`
-        SELECT id, username, email, password_hash, salt, role, is_active, created_at
-        FROM obsiforge_users
-        WHERE LOWER(username) = LOWER(${identifier}) OR LOWER(email) = LOWER(${identifier})
-        LIMIT 1;
-      `;
-
-      if (!users || users.length === 0) {
-        this.recordFailedAttempt();
-        return { success: false, message: 'Invalid credentials entered.' };
+      const r = await this.api<{ token: string; user: ObsiUser }>('POST', '/auth/login', { identifier: usernameOrEmail, password }, false);
+      if (r.ok && r.data.success && r.data.user) {
+        this.applyAuth(r.data.token, r.data.user, password);
+        return { success: true, user: r.data.user };
       }
-
-      const userRow = users[0];
-      if (!userRow.is_active) {
-        return { success: false, message: 'Account is deactivated. Contact server owner.' };
-      }
-
-      const calculatedHash = await hashPassword(password, userRow.salt);
-      if (calculatedHash !== userRow.password_hash) {
-        this.recordFailedAttempt();
-        return { success: false, message: 'Invalid credentials entered.' };
-      }
-
-      // Password matches! Clear lockout
-      this.clearFailedAttempts();
-
-      // Update last login
-      await sql`UPDATE obsiforge_users SET last_login = CURRENT_TIMESTAMP WHERE id = ${userRow.id}`;
-
-      const user: ObsiUser = {
-        id: userRow.id,
-        username: userRow.username,
-        email: userRow.email,
-        role: userRow.role,
-        createdAt: userRow.created_at,
-        lastLogin: new Date().toISOString()
-      };
-
-      this.setSession(user);
-      this.sessionMasterKey = password;
-      await this.logAuditEvent(user.username, 'USER_LOGIN', 'Successful authentication via Neon DB');
-      return { success: true, user };
+      return { success: false, message: r.data.message || 'Invalid credentials entered.' };
     } catch (err: any) {
       return { success: false, message: err.message };
     }
   }
 
-  /**
-   * Local session handling
-   */
   public setSession(user: ObsiUser) {
     localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, JSON.stringify(user));
   }
 
+  /** Only counts as signed in when both the profile and a token are present. */
   public getCurrentUser(): ObsiUser | null {
     try {
+      if (!this.getToken()) return null;
       const raw = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
       return raw ? JSON.parse(raw) : null;
     } catch {
@@ -370,107 +249,85 @@ class NeonAuthService {
   public logoutUser() {
     const user = this.getCurrentUser();
     if (user) {
-      this.logAuditEvent(user.username, 'USER_LOGOUT', 'User logged out of session');
+      // Fire-and-forget; must not block logout.
+      this.logAuditEvent(user.username, 'USER_LOGOUT', 'User logged out of session').catch(() => {});
     }
     this.sessionMasterKey = null;
+    // Token removal is deferred a tick so the audit request above can still authenticate.
+    setTimeout(() => {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+    }, 1500);
     localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
   }
 
   /**
-   * Audit logging to Neon DB
+   * Audit logging. The server records the username from the verified token;
+   * the first argument is kept only for call-site compatibility.
    */
-  public async logAuditEvent(username: string, action: string, details: string) {
-    if (!this.isNeonConfigured()) return;
+  public async logAuditEvent(_username: string, action: string, details: string) {
+    if (!this.isNeonConfigured() || !this.getToken()) return;
     try {
-      const sql = this.getClient();
-      await sql`
-        INSERT INTO obsiforge_audit_logs (username, action, details)
-        VALUES (${username}, ${action}, ${details});
-      `;
+      await this.api('POST', '/audit', { action, details });
     } catch (e) {
       console.warn('Audit log write failed:', e);
     }
   }
 
   public async fetchAuditLogs(limit: number = 25): Promise<AuditLogEntry[]> {
-    if (!this.isNeonConfigured()) return [];
+    if (!this.isNeonConfigured() || !this.getToken()) return [];
     try {
-      const sql = this.getClient();
-      const rows = await sql`
-        SELECT id, username, action, details,
-               to_char(timestamp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as iso_time,
-               timestamp
-        FROM obsiforge_audit_logs
-        ORDER BY id DESC
-        LIMIT ${limit};
-      `;
-      return rows.map(r => ({
-        id: r.id,
-        username: r.username,
-        action: r.action,
-        details: r.details,
-        timestamp: r.iso_time || (r.timestamp ? new Date(r.timestamp).toISOString() : new Date().toISOString())
-      }));
+      const r = await this.api<{ logs: AuditLogEntry[] }>('GET', `/audit?limit=${encodeURIComponent(String(limit))}`);
+      return r.ok && Array.isArray(r.data.logs) ? r.data.logs : [];
     } catch (e) {
       console.error('Failed fetching audit logs:', e);
       return [];
     }
   }
 
-  /**
-   * Change current user's password
-   */
   public async changePassword(oldPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
-    const user = this.getCurrentUser();
-    if (!user) return { success: false, message: 'No active session.' };
+    if (!this.getCurrentUser()) return { success: false, message: 'No active session.' };
     try {
-      const sql = this.getClient();
-      const rows = await sql`
-        SELECT password_hash, salt FROM obsiforge_users WHERE id = ${user.id} LIMIT 1;
-      `;
-      if (!rows || rows.length === 0) return { success: false, message: 'User not found.' };
-      const { password_hash, salt } = rows[0];
-      const check = await hashPassword(oldPassword, salt);
-      if (check !== password_hash) {
-        return { success: false, message: 'Current password does not match.' };
+      const r = await this.api('POST', '/auth/password', { oldPassword, newPassword });
+      if (r.ok && r.data.success) {
+        this.sessionMasterKey = newPassword;
+        return { success: true, message: r.data.message || 'Password updated successfully!' };
       }
-      const newSalt = generateSalt();
-      const newHash = await hashPassword(newPassword, newSalt);
-      await sql`
-        UPDATE obsiforge_users SET password_hash = ${newHash}, salt = ${newSalt} WHERE id = ${user.id};
-      `;
-      this.sessionMasterKey = newPassword;
-      await this.logAuditEvent(user.username, 'PASSWORD_CHANGE', 'Password was successfully updated');
-      return { success: true, message: 'Password updated successfully!' };
+      return { success: false, message: r.data.message || 'Error updating password.' };
     } catch (err: any) {
       return { success: false, message: err.message || 'Error updating password.' };
     }
   }
 
-  /**
-   * Update profile details (e.g. email)
-   */
   public async updateProfile(email: string): Promise<{ success: boolean; message: string; user?: ObsiUser }> {
-    const user = this.getCurrentUser();
-    if (!user) return { success: false, message: 'No active session.' };
+    if (!this.getCurrentUser()) return { success: false, message: 'No active session.' };
     try {
-      const sql = this.getClient();
-      await sql`
-        UPDATE obsiforge_users SET email = ${email.trim().toLowerCase()} WHERE id = ${user.id};
-      `;
-      const updatedUser: ObsiUser = { ...user, email: email.trim().toLowerCase() };
-      this.setSession(updatedUser);
-      await this.logAuditEvent(user.username, 'PROFILE_UPDATE', `Email updated to ${email}`);
-      return { success: true, message: 'Profile details saved!', user: updatedUser };
+      const r = await this.api<{ user: ObsiUser }>('POST', '/auth/profile', { email });
+      if (r.ok && r.data.success && r.data.user) {
+        this.setSession(r.data.user);
+        return { success: true, message: r.data.message || 'Profile details saved!', user: r.data.user };
+      }
+      return { success: false, message: r.data.message || 'Error saving profile.' };
     } catch (err: any) {
       return { success: false, message: err.message || 'Error saving profile.' };
     }
   }
 
+  // ---------- encrypted config blobs ----------
+  private async putConfig(name: string, plaintext: string, key: string) {
+    const encrypted = await encryptSecret(plaintext, key);
+    const r = await this.api('PUT', `/config/${name}`, { payload: encrypted });
+    if (!r.ok || !r.data.success) throw new Error(r.data.message || 'Cloud sync failed');
+  }
+
+  private async getConfigPayload(name: string): Promise<string | null> {
+    const r = await this.api<{ payload: string | null }>('GET', `/config/${name}`);
+    return r.ok ? r.data.payload ?? null : null;
+  }
+
   /**
    * Oracle Cloud GUI Configuration Management
-   * Stores OCI credentials locally via Electron OS-backed safeStorage,
-   * and optionally syncs to Neon DB when an active session key is available.
+   * Credentials are stored locally via Electron OS-backed safeStorage, and optionally
+   * synced to the API as a client-side-encrypted blob when a session key is available.
    */
   public async saveOciConfig(config: OciGuiConfig, masterPass?: string): Promise<boolean> {
     try {
@@ -486,26 +343,17 @@ class NeonAuthService {
         return false;
       }
 
-      // Cloud database sync remains separate and only uses an explicit user/session key.
-      // Failure to sync to Neon must not fail or lose the local OS-backed save.
+      // Cloud sync is best-effort and never fails the local save.
       this.lastCloudSyncError = null;
       const user = this.getCurrentUser();
       const cloudKey = masterPass || this.sessionMasterKey;
       if (this.isNeonConfigured() && user && cloudKey) {
         try {
-          const serialized = JSON.stringify(config);
-          const encrypted = await encryptSecret(serialized, cloudKey);
-          const sql = this.getClient();
-          await sql`
-            INSERT INTO obsiforge_cloud_configs (username, config_name, encrypted_payload, updated_at)
-            VALUES (${user.username}, 'oracle_cloud', ${encrypted}, CURRENT_TIMESTAMP)
-            ON CONFLICT (username, config_name)
-            DO UPDATE SET encrypted_payload = ${encrypted}, updated_at = CURRENT_TIMESTAMP;
-          `;
-          await this.logAuditEvent(user.username, 'OCI_CONFIG_SAVE', 'Oracle Cloud parameters updated & encrypted');
+          await this.putConfig('oracle_cloud', JSON.stringify(config), cloudKey);
+          await this.logAuditEvent(user.username, 'OCI_CONFIG_SAVE', 'Cloud credentials updated & encrypted');
         } catch (cloudErr: any) {
           this.lastCloudSyncError = cloudErr?.message || 'Cloud sync failed';
-          console.warn('Local OCI credentials saved, but Neon DB sync failed:', cloudErr);
+          console.warn('Local credentials saved, but cloud sync failed:', cloudErr);
         }
       }
 
@@ -552,22 +400,15 @@ class NeonAuthService {
         return localRes.config as unknown as OciGuiConfig;
       }
 
-      // Migrate legacy encrypted payload into OS-backed safeStorage, preserving original priority:
-      // 1. Neon DB payload (when available), 2. localStorage legacy payload.
+      // Migrate an encrypted payload into OS-backed safeStorage:
+      // 1. cloud payload (when signed in), 2. legacy localStorage payload.
       const legacyPayloads: Array<{ source: 'local' | 'neon'; payload: string }> = [];
 
       const user = this.getCurrentUser();
       if (this.isNeonConfigured() && user) {
         try {
-          const sql = this.getClient();
-          const rows = await sql`
-            SELECT encrypted_payload FROM obsiforge_cloud_configs
-            WHERE username = ${user.username} AND config_name = 'oracle_cloud'
-            LIMIT 1;
-          `;
-          if (rows && rows.length > 0 && rows[0].encrypted_payload) {
-            legacyPayloads.push({ source: 'neon', payload: rows[0].encrypted_payload });
-          }
+          const payload = await this.getConfigPayload('oracle_cloud');
+          if (payload) legacyPayloads.push({ source: 'neon', payload });
         } catch {}
       }
 
@@ -580,8 +421,6 @@ class NeonAuthService {
         const migrated = await this.tryDecryptLegacyOciPayload(item.payload, masterPass);
         if (!migrated) continue;
 
-        // Verify safeStorage re-encryption succeeds before removing legacy localStorage entry,
-        // and only remove it when the migrated payload actually originated from localStorage.
         const saveRes = await bridge.saveOciCredentials(migrated as unknown as Record<string, unknown>);
         if (saveRes?.success) {
           if (item.source === 'local') {
@@ -598,44 +437,41 @@ class NeonAuthService {
   }
 
   /**
-   * Syncs the user's servers registry to Neon Cloud Database
+   * Syncs the user's server registry to the cloud, encrypted client-side.
+   * Without a session key (e.g. after an app restart) nothing is uploaded; plaintext is never sent.
    */
   public async syncServersToCloud(servers: any[]): Promise<boolean> {
     try {
       const user = this.getCurrentUser();
-      if (!user) return false;
-      const sql = this.getClient();
-      const payload = JSON.stringify(servers);
-      await sql`
-        INSERT INTO obsiforge_cloud_configs (username, config_name, encrypted_payload, updated_at)
-        VALUES (${user.username}, 'servers_registry', ${payload}, CURRENT_TIMESTAMP)
-        ON CONFLICT (username, config_name)
-        DO UPDATE SET encrypted_payload = ${payload}, updated_at = CURRENT_TIMESTAMP
-      `;
+      const key = this.sessionMasterKey;
+      if (!user || !key || !this.isNeonConfigured()) return false;
+      await this.putConfig('servers_registry', JSON.stringify(servers), key);
       return true;
     } catch (e) {
-      console.warn('Could not sync servers registry to Neon Cloud DB:', e);
+      console.warn('Could not sync servers registry to cloud:', e);
       return false;
     }
   }
 
   /**
-   * Loads the user's servers registry from Neon Cloud Database
+   * Loads the user's server registry. Accepts the new encrypted format and the old
+   * plaintext-JSON format (which is re-uploaded encrypted on the next sync).
    */
   public async loadServersFromCloud(): Promise<any[] | null> {
     try {
       const user = this.getCurrentUser();
-      if (!user) return null;
-      const sql = this.getClient();
-      const rows = await sql`
-        SELECT encrypted_payload FROM obsiforge_cloud_configs
-        WHERE username = ${user.username} AND config_name = 'servers_registry'
-        LIMIT 1
-      `;
-      if (rows.length > 0 && rows[0].encrypted_payload) {
-        return JSON.parse(rows[0].encrypted_payload);
+      if (!user || !this.isNeonConfigured()) return null;
+      const payload = await this.getConfigPayload('servers_registry');
+      if (!payload) return null;
+      const trimmed = payload.trimStart();
+      if (trimmed.startsWith('[')) {
+        const legacy = JSON.parse(payload);
+        return Array.isArray(legacy) ? legacy : null;
       }
-      return null;
+      const key = this.sessionMasterKey;
+      if (!key) return null;
+      const parsed = JSON.parse(await decryptSecret(payload, key));
+      return Array.isArray(parsed) ? parsed : null;
     } catch {
       return null;
     }
