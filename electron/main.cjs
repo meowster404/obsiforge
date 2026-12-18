@@ -1523,7 +1523,8 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
     }
     const loaderRequirements = Object.keys(dependencies).filter(key => key !== 'minecraft');
     const loaderKey = loaderRequirements.find(key => ['fabric-loader', 'forge', 'neoforge', 'quilt-loader'].includes(key));
-    const engineForLoader = { 'fabric-loader': 'fabric', forge: 'forge', neoforge: 'neoforge', 'quilt-loader': 'fabric' };
+    const engineForLoader = { 'fabric-loader': 'fabric', forge: 'forge', neoforge: 'neoforge' };
+    if (loaderKey === 'quilt-loader') throw new Error('Quilt modpacks are not supported by this server build yet.');
     if (loaderKey && engineForLoader[loaderKey] !== server.engine) {
       throw new Error(`This pack requires ${loaderKey}, but the server uses ${server.engine}. Recreate it with the matching loader.`);
     }
@@ -1550,8 +1551,8 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
         totalBytes: serverFiles.length, percent: Math.round((completed / Math.max(1, serverFiles.length)) * 100)
       });
     }
-    const serverOverrides = archive.getEntry('server-overrides/');
-    const overridePrefix = serverOverrides ? 'server-overrides/' : 'overrides/';
+    const hasServerOverrides = archive.getEntries().some(entry => entry.entryName.startsWith('server-overrides/'));
+    const overridePrefix = hasServerOverrides ? 'server-overrides/' : 'overrides/';
     for (const entry of archive.getEntries()) {
       if (entry.isDirectory || !entry.entryName.startsWith(overridePrefix)) continue;
       const relative = entry.entryName.slice(overridePrefix.length);
