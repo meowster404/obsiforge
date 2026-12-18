@@ -251,15 +251,30 @@ ipcMain.handle('storage:choose-location', async () => {
     fs.mkdirSync(nextServersDir, { recursive: true });
     if (!fs.existsSync(nextConfigFile)) fs.writeFileSync(nextConfigFile, JSON.stringify({ servers: [] }, null, 2));
     const copiedConfig = JSON.parse(fs.readFileSync(nextConfigFile, 'utf8'));
+    const legacyDirectories = [];
     for (const server of (copiedConfig.servers || [])) {
-      if (!fs.existsSync(path.join(nextServersDir, sanitizeId(server.id)))) throw new Error('Migration verification failed for server ' + server.name);
+      const safeId = sanitizeId(server.id);
+      const targetDir = path.join(nextServersDir, safeId);
+      if (!fs.existsSync(targetDir) && server.serverDir && path.isAbsolute(server.serverDir) && fs.existsSync(server.serverDir)) {
+        fs.cpSync(server.serverDir, targetDir, { recursive: true, force: true });
+        legacyDirectories.push(server.serverDir);
+      }
+      if (!fs.existsSync(targetDir)) throw new Error('Migration verification failed for server ' + server.name);
+      server.serverDir = targetDir;
     }
+    fs.writeFileSync(nextConfigFile, JSON.stringify(copiedConfig, null, 2));
     fs.writeFileSync(STORAGE_CONFIG_FILE, JSON.stringify({ dataDir: nextDataDir }, null, 2));
     const previousDataDir = DATA_DIR;
     DATA_DIR = nextDataDir; SERVERS_DIR = nextServersDir; CONFIG_FILE = nextConfigFile;
     if (previousDataDir !== nextDataDir) {
       try { fs.rmSync(previousDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
       catch (cleanupError) { console.warn('Old server data cleanup deferred:', cleanupError); }
+    }
+    for (const legacyDir of legacyDirectories) {
+      if (legacyDir !== previousDataDir && legacyDir !== nextDataDir) {
+        try { fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+        catch (cleanupError) { console.warn('Legacy server directory cleanup deferred:', cleanupError); }
+      }
     }
     return { success: true, dataDir: DATA_DIR, migratedServers: (copiedConfig.servers || []).length, message: 'Server storage migrated and verified.' };
   } catch (err) {
@@ -583,6 +598,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     gamemode: serverData.gamemode || 'survival',
     hardcore: Boolean(serverData.hardcore),
     hostService: serverData.hostService || 'local',
+    networkAccess: serverData.networkAccess || 'none',
     hostRegion: serverData.hostRegion || '',
     autoRestart: serverData.autoRestart || false,
     useAikarFlags: serverData.useAikarFlags !== undefined ? serverData.useAikarFlags : true,
