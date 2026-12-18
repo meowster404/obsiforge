@@ -606,7 +606,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
         if (!forgeVersion) throw new Error(`Forge has no published installer for Minecraft ${resolvedVersion}.`);
         installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${resolvedVersion}-${forgeVersion}/forge-${resolvedVersion}-${forgeVersion}-installer.jar`;
       } else {
-        const mcMatch = resolvedVersion.match(/^(\d+)\\.(\d+)/);
+        const mcMatch = resolvedVersion.match(/^(\d+)\.(\d+)/);
         if (!mcMatch) throw new Error(`Invalid Minecraft version for NeoForge: ${resolvedVersion}`);
         const family = `${mcMatch[1]}.${mcMatch[2]}`;
         const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
