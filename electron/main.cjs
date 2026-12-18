@@ -305,8 +305,10 @@ ipcMain.handle('system:get-info', async () => {
 ipcMain.handle('system:get-tailscale-status', async () => {
   const platform = process.platform;
   const candidates = platform === 'darwin'
-    ? ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']
-    : platform === 'win32' ? ['tailscale.exe', 'tailscale'] : ['tailscale'];
+    ? ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale', path.join(os.homedir(), 'Applications', 'Tailscale.app', 'Contents', 'MacOS', 'Tailscale')]
+    : platform === 'win32'
+      ? ['tailscale.exe', 'tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
+      : ['tailscale', '/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'];
   let executable = null;
   for (const candidate of candidates) {
     const probe = spawnSync(candidate, ['version'], { encoding: 'utf8', timeout: 4000, windowsHide: true, shell: platform === 'win32' });
