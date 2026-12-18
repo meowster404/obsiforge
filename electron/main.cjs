@@ -237,6 +237,7 @@ app.on('window-all-closed', () => {
 // System
 ipcMain.handle('storage:get-location', async () => ({ dataDir: DATA_DIR, defaultDataDir: DEFAULT_DATA_DIR }));
 ipcMain.handle('storage:choose-location', async () => {
+  if (activeSessions.size > 0) return { success: false, message: 'Stop all running servers before migrating storage. This prevents world corruption.' };
   const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose ObsiForge server storage folder', properties: ['openDirectory', 'createDirectory'] });
   if (result.canceled || !result.filePaths?.[0]) return { success: false, cancelled: true };
   const destination = path.resolve(result.filePaths[0]);
