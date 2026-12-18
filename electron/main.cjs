@@ -865,6 +865,13 @@ async function startServerProcess(serverId) {
     fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
   }
 
+  if (launchMode === 'script') {
+    const argsPath = path.join(serverDir, 'user_jvm_args.txt');
+    const existingArgs = fs.existsSync(argsPath) ? fs.readFileSync(argsPath, 'utf8') : '';
+    const preservedArgs = existingArgs.split(/\\r?\\n/).filter(line => line.trim() && !/^-Xm[sx]/.test(line.trim()));
+    preservedArgs.push(`-Xms${server.minRam || 2}G`, `-Xmx${server.maxRam || 4}G`);
+    fs.writeFileSync(argsPath, preservedArgs.join('\\n') + '\\n', 'utf8');
+  }
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
   let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
 
@@ -904,13 +911,16 @@ async function startServerProcess(serverId) {
       // generated platform launcher instead of assuming a server.jar exists.
       command = os.platform() === 'win32' ? 'cmd.exe' : '/bin/sh';
       commandArgs = os.platform() === 'win32'
-        ? ['/d', '/s', '/c', launchFile, 'nogui']
+        ? ['/d', '/s', '/c', `${launchFile} nogui`]
         : [launchFile, 'nogui'];
     }
     const child = spawn(command, commandArgs, {
       cwd: serverDir,
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true
+      windowsHide: true,
+      env: launchMode === 'script' && !isBedrock
+        ? { ...process.env, PATH: `${path.dirname(javaExec)}${path.delimiter}${process.env.PATH || ''}` }
+        : process.env
     });
 
     session.process = child;
