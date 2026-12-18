@@ -108,6 +108,7 @@ export interface WorldInfo {
 
 export interface McServerAPI {
   getSystemInfo: () => Promise<SystemInfo>;
+  checkCloudCredentials: (provider: 'aws' | 'gcp' | 'azure') => Promise<{ success: boolean; account?: string; message: string }>;
   detectJavaRuntimes: () => Promise<JavaRuntime[]>;
   openExternalUrl: (url: string) => Promise<boolean>;
   openFolder: (path: string) => Promise<boolean>;
