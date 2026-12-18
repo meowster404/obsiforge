@@ -3,7 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mcServerAPI', {
   // System
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
-  detectJavaRuntimes: () => ipcRenderer.invoke('system:detect-java'),
+  getTailscaleStatus: () => ipcRenderer.invoke('system:get-tailscale-status'),
+  getStorageLocation: () => ipcRenderer.invoke('storage:get-location'),
+  chooseStorageLocation: () => ipcRenderer.invoke('storage:choose-location'),
+  checkCloudCredentials: (provider) => ipcRenderer.invoke('system:check-cloud-credentials', provider),
+  detectJavaRuntimes: (requiredMajor) => ipcRenderer.invoke('system:detect-java', requiredMajor),
   openExternalUrl: (url) => ipcRenderer.invoke('system:open-url', url),
   openFolder: (path) => ipcRenderer.invoke('system:open-folder', path),
 
@@ -40,6 +44,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   toggleAddon: (serverId, fileName, enable) => ipcRenderer.invoke('server:toggle-addon', serverId, fileName, enable),
   deleteAddon: (serverId, fileName) => ipcRenderer.invoke('server:delete-addon', serverId, fileName),
   installAddonFromUrl: (serverId, downloadUrl, fileName) => ipcRenderer.invoke('server:install-addon-url', serverId, downloadUrl, fileName),
+  installModrinthModpack: (serverId, downloadUrl) => ipcRenderer.invoke('server:install-modrinth-modpack', serverId, downloadUrl),
   installAddonFromFile: (serverId, sourcePath) => ipcRenderer.invoke('server:install-addon-file', serverId, sourcePath),
   inspectJar: (filePath) => ipcRenderer.invoke('server:inspect-jar', filePath),
 

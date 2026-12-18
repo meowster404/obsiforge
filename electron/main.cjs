@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, safeStorage, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync, spawnSync } = require('child_process');
@@ -14,10 +14,16 @@ const { isSecureOsStorageAvailable, validateIpcSender } = require('./credentialS
 let mainWindow = null;
 
 // Paths
-const DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
-const SERVERS_DIR = path.join(DATA_DIR, 'servers');
-const CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
-const OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
+const DEFAULT_DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
+const STORAGE_CONFIG_FILE = path.join(app.getPath('userData'), 'storage-location.json');
+let DATA_DIR = DEFAULT_DATA_DIR;
+try {
+  const savedStorage = JSON.parse(fs.readFileSync(STORAGE_CONFIG_FILE, 'utf8'));
+  if (savedStorage?.dataDir && path.isAbsolute(savedStorage.dataDir)) DATA_DIR = path.resolve(savedStorage.dataDir);
+} catch {}
+let SERVERS_DIR = path.join(DATA_DIR, 'servers');
+let CONFIG_FILE = path.join(DATA_DIR, 'servers.json');
+let OCI_CREDENTIALS_FILE = path.join(DATA_DIR, 'oci-credentials.enc');
 
 // Ensure directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -76,7 +82,7 @@ function saveServersConfig(data) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(data, null, 2), 'utf-8');
 }
 
-function scanJavaRuntimes() {
+function scanJavaRuntimes(requiredMajor) {
   const found = [];
   const checkedPaths = new Set();
 
@@ -109,7 +115,8 @@ function scanJavaRuntimes() {
 
   // Check system PATH java
   try {
-    const sysJava = execSync('where java', { encoding: 'utf-8', timeout: 2000 })
+    const lookup = os.platform() === 'win32' ? 'where java' : 'which -a java';
+    const sysJava = execSync(lookup, { encoding: 'utf-8', timeout: 2000 })
       .split(/\r?\n/)
       .map(s => s.trim())
       .filter(Boolean);
@@ -117,7 +124,7 @@ function scanJavaRuntimes() {
   } catch {}
 
   // Check standard Program Files locations on Windows
-  const searchDirs = [
+  const searchDirs = os.platform() === 'win32' ? [
     'C:\\Program Files\\Java',
     'C:\\Program Files\\Eclipse Adoptium',
     'C:\\Program Files\\Zulu',
@@ -125,6 +132,10 @@ function scanJavaRuntimes() {
     'C:\\Program Files\\Amazon Corretto',
     'C:\\Program Files\\Microsoft\\jdk',
     'C:\\Program Files (x86)\\Java'
+  ] : os.platform() === 'darwin' ? [
+    '/Library/Java/JavaVirtualMachines', '/opt/homebrew/opt', '/usr/local/opt'
+  ] : [
+    '/usr/lib/jvm', '/usr/java', '/opt/java'
   ];
 
   for (const sDir of searchDirs) {
@@ -132,24 +143,27 @@ function scanJavaRuntimes() {
       try {
         const subdirs = fs.readdirSync(sDir);
         for (const sub of subdirs) {
-          const candidate = path.join(sDir, sub, 'bin', 'java.exe');
+          const candidate = path.join(sDir, sub, 'Contents', 'Home', 'bin', os.platform() === 'win32' ? 'java.exe' : 'java');
+          const alternate = path.join(sDir, sub, 'bin', os.platform() === 'win32' ? 'java.exe' : 'java');
           testJava(candidate, `${sub}`);
+          testJava(alternate, `${sub}`);
         }
       } catch {}
     }
   }
 
-  // Fallback default placeholder if none found
-  if (found.length === 0) {
-    found.push({
-      path: 'java',
-      version: 'Not Found / System Command',
-      majorVersion: 17,
-      label: 'java (Global PATH command)'
-    });
+  const managedRuntimes = path.join(DATA_DIR, 'runtimes');
+  if (fs.existsSync(managedRuntimes)) {
+    const visit = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.toLowerCase() === (os.platform() === 'win32' ? 'java.exe' : 'java') && path.basename(dir).toLowerCase() === 'bin') testJava(full, 'ObsiForge managed runtime');
+        else if (entry.isDirectory()) visit(full);
+      }
+    };
+    try { visit(managedRuntimes); } catch {}
   }
-
-  return found;
+  return requiredMajor ? found.filter(runtime => runtime.majorVersion === Number(requiredMajor)) : found;
 }
 
 function createWindow() {
@@ -221,6 +235,61 @@ app.on('window-all-closed', () => {
 // =========================================================================
 
 // System
+ipcMain.handle('storage:get-location', async () => ({ dataDir: DATA_DIR, defaultDataDir: DEFAULT_DATA_DIR }));
+ipcMain.handle('storage:choose-location', async () => {
+  if (activeSessions.size > 0) return { success: false, message: 'Stop all running servers before migrating storage. This prevents world corruption.' };
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose ObsiForge server storage folder', properties: ['openDirectory', 'createDirectory'] });
+  if (result.canceled || !result.filePaths?.[0]) return { success: false, cancelled: true };
+  const destination = path.resolve(result.filePaths[0]);
+  if (destination === DATA_DIR || destination.startsWith(DATA_DIR + path.sep)) return { success: false, message: 'Choose a folder outside the current ObsiForge data directory.' };
+  const nextDataDir = path.join(destination, 'ObsiForgeData');
+  const nextServersDir = path.join(nextDataDir, 'servers');
+  const nextConfigFile = path.join(nextDataDir, 'servers.json');
+  try {
+    fs.mkdirSync(nextDataDir, { recursive: true });
+    // Copy the complete ObsiForge data directory (servers, backups, runtimes and encrypted credentials).
+    if (fs.existsSync(DATA_DIR)) fs.cpSync(DATA_DIR, nextDataDir, { recursive: true, force: true, errorOnExist: false });
+    fs.mkdirSync(nextServersDir, { recursive: true });
+    if (!fs.existsSync(nextConfigFile)) fs.writeFileSync(nextConfigFile, JSON.stringify({ servers: [] }, null, 2));
+    const copiedConfig = JSON.parse(fs.readFileSync(nextConfigFile, 'utf8'));
+    const legacyDirectories = [];
+    for (const server of (copiedConfig.servers || [])) {
+      const safeId = sanitizeId(server.id);
+      const targetDir = path.join(nextServersDir, safeId);
+      if (!fs.existsSync(targetDir) && server.serverDir && path.isAbsolute(server.serverDir) && fs.existsSync(server.serverDir)) {
+        fs.cpSync(server.serverDir, targetDir, { recursive: true, force: true });
+        legacyDirectories.push(server.serverDir);
+      }
+      if (!fs.existsSync(targetDir)) throw new Error('Migration verification failed for server ' + server.name);
+      server.serverDir = targetDir;
+      if (server.javaPath && path.isAbsolute(server.javaPath)) {
+        const oldRuntimeRoot = path.join(DATA_DIR, 'runtimes') + path.sep;
+        if (server.javaPath.startsWith(oldRuntimeRoot)) {
+          server.javaPath = path.join(nextDataDir, path.relative(DATA_DIR, server.javaPath));
+        }
+      }
+    }
+    fs.writeFileSync(nextConfigFile, JSON.stringify(copiedConfig, null, 2));
+    fs.writeFileSync(STORAGE_CONFIG_FILE, JSON.stringify({ dataDir: nextDataDir }, null, 2));
+    const previousDataDir = DATA_DIR;
+    DATA_DIR = nextDataDir; SERVERS_DIR = nextServersDir; CONFIG_FILE = nextConfigFile;
+    OCI_CREDENTIALS_FILE = path.join(nextDataDir, 'oci-credentials.enc');
+    if (previousDataDir !== nextDataDir) {
+      try { fs.rmSync(previousDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+      catch (cleanupError) { console.warn('Old server data cleanup deferred:', cleanupError); }
+    }
+    for (const legacyDir of legacyDirectories) {
+      if (legacyDir !== previousDataDir && legacyDir !== nextDataDir) {
+        try { fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+        catch (cleanupError) { console.warn('Legacy server directory cleanup deferred:', cleanupError); }
+      }
+    }
+    return { success: true, dataDir: DATA_DIR, migratedServers: (copiedConfig.servers || []).length, message: 'Server storage migrated and verified.' };
+  } catch (err) {
+    return { success: false, message: 'Storage migration failed. The previous data has been kept. ' + err.message };
+  }
+});
+
 ipcMain.handle('system:get-info', async () => {
   return {
     platform: process.platform,
@@ -233,8 +302,76 @@ ipcMain.handle('system:get-info', async () => {
   };
 });
 
-ipcMain.handle('system:detect-java', async () => {
-  return scanJavaRuntimes();
+ipcMain.handle('system:get-tailscale-status', async () => {
+  const platform = process.platform;
+  const candidates = platform === 'darwin'
+    ? ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale', path.join(os.homedir(), 'Applications', 'Tailscale.app', 'Contents', 'MacOS', 'Tailscale')]
+    : platform === 'win32'
+      ? ['tailscale.exe', 'tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
+      : ['tailscale', '/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'];
+  let executable = null;
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ['version'], { encoding: 'utf8', timeout: 4000, windowsHide: true, shell: platform === 'win32' });
+    if (!probe.error && probe.status === 0) { executable = candidate; break; }
+  }
+  const installCommand = platform === 'win32' ? 'winget install --id Tailscale.Tailscale -e'
+    : platform === 'darwin' ? 'brew install --cask tailscale'
+    : 'curl -fsSL https://tailscale.com/install.sh | sh';
+  if (!executable) return { installed: false, connected: false, ip: null, platform, installCommand, message: 'Tailscale is not installed or its CLI is unavailable.' };
+  const status = spawnSync(executable, ['status', '--json'], { encoding: 'utf8', timeout: 6000, windowsHide: true });
+  let payload = {};
+  try { payload = JSON.parse(status.stdout || '{}'); } catch {}
+  const ip = Array.isArray(payload.Self?.TailscaleIPs) ? payload.Self.TailscaleIPs.find(v => String(v).includes('.')) : null;
+  const connected = status.status === 0 && payload.BackendState === 'Running';
+  return { installed: true, connected, ip: ip || null, platform, installCommand, message: connected ? 'Tailscale is installed and connected.' : 'Tailscale is installed but not connected. Sign in or bring this device online.' };
+});
+
+ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
+  const checks = {
+    aws: { command: 'aws', args: ['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text'], label: 'AWS CLI' },
+    gcp: { command: 'gcloud', args: ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'], label: 'Google Cloud CLI' },
+    azure: { command: 'az', args: ['account', 'show', '--query', 'id', '--output', 'tsv'], label: 'Azure CLI' }
+  };
+  const check = checks[provider];
+  if (!check) return { success: false, message: 'Unsupported cloud provider.' };
+  let savedCredentials = {};
+  try {
+    if (fs.existsSync(OCI_CREDENTIALS_FILE) && isSecureOsStorageAvailable(safeStorage).available) {
+      const encoded = fs.readFileSync(OCI_CREDENTIALS_FILE, 'utf8').trim();
+      if (encoded) savedCredentials = JSON.parse(safeStorage.decryptString(Buffer.from(encoded, 'base64')));
+    }
+  } catch (error) {
+    return { success: false, message: 'Could not read encrypted provider credentials: ' + error.message };
+  }
+  const env = { ...process.env };
+  if (provider === 'aws') {
+    if (savedCredentials.awsAccessKeyId) env.AWS_ACCESS_KEY_ID = savedCredentials.awsAccessKeyId;
+    if (savedCredentials.awsSecretAccessKey) env.AWS_SECRET_ACCESS_KEY = savedCredentials.awsSecretAccessKey;
+    if (savedCredentials.region) env.AWS_DEFAULT_REGION = savedCredentials.region;
+  }
+  if (provider === 'gcp') {
+    if (!savedCredentials.gcpProjectId) return { success: false, message: 'Enter and save your GCP Project ID before continuing.' };
+    env.CLOUDSDK_CORE_PROJECT = savedCredentials.gcpProjectId;
+  }
+  if (provider === 'azure' && !savedCredentials.azureResourceGroup) {
+    return { success: false, message: 'Enter and save an Azure Resource Group before continuing.' };
+  }
+  const result = spawnSync(check.command, check.args, {
+    encoding: 'utf8', timeout: 12000, windowsHide: true,
+    shell: process.platform === 'win32', env
+  });
+  if (result.error) {
+    return { success: false, message: `${check.label} is not installed or could not be started. Install it and sign in before creating a cloud server.` };
+  }
+  const account = String(result.stdout || '').trim();
+  if (result.status !== 0 || !account) {
+    return { success: false, message: `No active ${provider.toUpperCase()} account found. Sign in with the provider CLI and retry.` };
+  }
+  return { success: true, account, message: `Authenticated with ${provider.toUpperCase()} account ${account}.` };
+});
+
+ipcMain.handle('system:detect-java', async (_event, requiredMajor) => {
+  return scanJavaRuntimes(Number(requiredMajor) || undefined);
 });
 
 ipcMain.handle('system:open-url', async (_e, url) => {
@@ -365,7 +502,6 @@ function applyAntiCheatAndHardening(serverDir, engine) {
   if (fs.existsSync(propFile)) {
     let raw = fs.readFileSync(propFile, 'utf-8');
     const hardenRules = [
-      ['prevent-proxy-connections', 'true'],
       ['allow-flight', 'false'],
       ['rate-limit', '100'],
       ['network-compression-threshold', '256'],
@@ -463,7 +599,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     'simulation-distance=8',
     'white-list=false',
     'allow-flight=false',
-    'prevent-proxy-connections=true',
+    'prevent-proxy-connections=false',
     'rate-limit=100',
     'network-compression-threshold=256',
     'sync-chunk-writes=true',
@@ -494,6 +630,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     gamemode: serverData.gamemode || 'survival',
     hardcore: Boolean(serverData.hardcore),
     hostService: serverData.hostService || 'local',
+    networkAccess: serverData.networkAccess || 'none',
     hostRegion: serverData.hostRegion || '',
     autoRestart: serverData.autoRestart || false,
     useAikarFlags: serverData.useAikarFlags !== undefined ? serverData.useAikarFlags : true,
@@ -503,9 +640,17 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   // Automatically apply anti-cheat & anti-xray defenses
   applyAntiCheatAndHardening(serverDir, newServer.engine);
 
-  // Download engine jar asynchronously
+  // Wait for the server software to finish downloading before exposing the server in the UI.
+  // Previously this ran in the background, so users could start a server before server.jar existed.
   if (serverData.downloadEngine) {
-    downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion);
+    try {
+      const installedEngine = await downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion, newServer.javaPath, newServer.minRam, newServer.maxRam);
+      newServer.launchMode = installedEngine.launchMode;
+      newServer.launchFile = installedEngine.launchFile;
+    } catch (err) {
+      try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      throw new Error(`Could not install ${newServer.engine} server software: ${err.message}`);
+    }
   }
 
   cfg.servers.push(newServer);
@@ -526,7 +671,7 @@ ipcMain.handle('server:apply-anticheat-shield', async (_e, serverId) => {
   }
 });
 
-async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
+async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath = 'java', minRam = 2, maxRam = 4) {
   const targetPath = path.join(serverDir, jarName);
   try {
     mainWindow?.webContents.send('download:progress', { status: 'resolving', engine, mcVersion, percent: 5 });
@@ -541,8 +686,8 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       try {
         const manifestRes = await axios.get(mojangManifestUrl);
         resolvedVersion = manifestRes.data?.latest?.release || '26.3';
-      } catch {
-        resolvedVersion = '26.3';
+      } catch (err) {
+        throw new Error(`Could not resolve the latest Minecraft release: ${err.message}`);
       }
     }
 
@@ -568,6 +713,47 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       const installerRes = await axios.get(`${fabricMetaUrl}/installer`);
       const latestInstaller = installerRes.data[0]?.version || '1.0.1';
       downloadUrl = `${fabricMetaUrl}/loader/${resolvedVersion}/${latestLoader}/${latestInstaller}/server/jar`;
+    } else if (engine === 'forge' || engine === 'neoforge') {
+      let installerUrl = '';
+      if (engine === 'forge') {
+        const promotions = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+        const promo = promotions.data?.promos || {};
+        const forgeVersion = promo[`${resolvedVersion}-recommended`] || promo[`${resolvedVersion}-latest`];
+        if (!forgeVersion) throw new Error(`Forge has no published installer for Minecraft ${resolvedVersion}.`);
+        installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${resolvedVersion}-${forgeVersion}/forge-${resolvedVersion}-${forgeVersion}-installer.jar`;
+      } else {
+        const mcMatch = resolvedVersion.match(/^(\d+)\.(\d+)/);
+        if (!mcMatch) throw new Error(`Invalid Minecraft version for NeoForge: ${resolvedVersion}`);
+        const family = `${mcMatch[1]}.${mcMatch[2]}`;
+        const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+        const versionsList = Array.isArray(versionsRes.data) ? versionsRes.data : (versionsRes.data?.versions || []);
+        const candidates = versionsList.filter(v => String(v).startsWith(family + '.')).sort((a, b) => {
+          const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+          for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+          return 0;
+        });
+        const neoVersion = candidates[candidates.length - 1];
+        if (!neoVersion) throw new Error(`NeoForge has no published installer for Minecraft ${resolvedVersion}.`);
+        installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar`;
+      }
+      const installerPath = path.join(serverDir, `${engine}-installer.jar`);
+      const installerRes = await axios.get(installerUrl, { responseType: 'arraybuffer', timeout: 120000 });
+      fs.writeFileSync(installerPath, Buffer.from(installerRes.data));
+      const install = spawnSync(javaPath || 'java', ['-jar', installerPath, '--installServer'], {
+        cwd: serverDir, encoding: 'utf8', timeout: 180000, windowsHide: true
+      });
+      if (install.error) throw new Error(`Could not run the ${engine} installer: ${install.error.message}. Install a compatible Java runtime and retry.`);
+      if (install.status !== 0) throw new Error(`${engine} installer failed: ${(install.stderr || install.stdout || 'Unknown installer error').slice(-1200)}`);
+      const scriptName = os.platform() === 'win32' ? 'run.bat' : 'run.sh';
+      if (!fs.existsSync(path.join(serverDir, scriptName))) {
+        throw new Error(`${engine} installer completed but did not create ${scriptName}. Check Java compatibility and installer output.`);
+      }
+      const jvmArgsPath = path.join(serverDir, 'user_jvm_args.txt');
+      const jvmArgsText = `-Xms${minRam}G\n-Xmx${maxRam}G\n`;
+      fs.writeFileSync(jvmArgsPath, jvmArgsText, 'utf8');
+      try { fs.unlinkSync(installerPath); } catch {}
+      mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: resolvedVersion, jarName: scriptName, percent: 100 });
+      return { launchMode: 'script', launchFile: scriptName };
     } else if (engine === 'vanilla') {
       const manifestRes = await axios.get(mojangManifestUrl);
       const versionObj = manifestRes.data.versions.find(v => v.id === resolvedVersion) || manifestRes.data.versions[0];
@@ -586,7 +772,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       zip.extractAllTo(serverDir, true);
       try { fs.unlinkSync(bdsZipPath); } catch {}
       mainWindow?.webContents.send('download:progress', { status: 'completed', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', percent: 100 });
-      return;
+      return { launchMode: 'native', launchFile: 'bedrock_server.exe' };
     }
 
     if (!downloadUrl) {
@@ -645,25 +831,25 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       }
     });
 
-    response.data.pipe(writer);
+    await new Promise((resolve, reject) => {
+      response.data.on('error', reject);
+      writer.on('finish', resolve);
+      writer.on('error', reject);
+      response.data.pipe(writer);
+    });
 
-    writer.on('finish', () => {
-      mainWindow?.webContents.send('download:progress', {
-        status: 'completed',
-        engine,
-        mcVersion: resolvedVersion,
-        jarName,
-        downloadedBytes,
-        totalBytes: downloadedBytes,
-        percent: 100
-      });
+    if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size === 0) {
+      throw new Error('The downloaded server file is missing or empty.');
+    }
+    mainWindow?.webContents.send('download:progress', {
+      status: 'completed', engine, mcVersion: resolvedVersion, jarName,
+      downloadedBytes, totalBytes: downloadedBytes, percent: 100
     });
-    writer.on('error', (err) => {
-      mainWindow?.webContents.send('download:progress', { status: 'error', engine, error: err.message });
-    });
+    return { launchMode: 'jar', launchFile: jarName };
   } catch (err) {
     console.error('Engine download failed:', err);
     mainWindow?.webContents.send('download:progress', { status: 'error', engine, error: err.message });
+    throw err;
   }
 }
 
@@ -681,40 +867,37 @@ ipcMain.handle('servers:update', async (_e, serverId, data) => {
 });
 
 ipcMain.handle('servers:delete', async (_e, serverId) => {
+  const safeId = sanitizeId(serverId);
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  const session = activeSessions.get(safeId);
+  const backupTimer = autoBackupTimers.get(safeId);
+  if (backupTimer) { clearInterval(backupTimer); autoBackupTimers.delete(safeId); }
+  if (session?.process) {
+    session.status = 'stopping';
+    try { session.process.stdin?.write('stop\n'); } catch {}
+    await new Promise(resolve => {
+      const child = session.process;
+      if (!child || child.exitCode !== null) return resolve();
+      const timeout = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 12000);
+      child.once('close', () => { clearTimeout(timeout); resolve(); });
+    });
+    activeSessions.delete(safeId);
+  }
   try {
-    const safeId = sanitizeId(serverId);
-    // 1. Force kill active process if running
-    const session = activeSessions.get(safeId);
-    if (session && session.process) {
-      try { session.process.kill('SIGKILL'); } catch {}
-      activeSessions.delete(safeId);
+    if (fs.existsSync(serverDir)) {
+      fs.rmSync(serverDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 });
+      if (fs.existsSync(serverDir)) throw new Error('Server folder still exists after deletion attempt.');
     }
-
-    // 2. Remove from servers config immediately
     const cfg = loadServersConfig();
     cfg.servers = cfg.servers.filter(s => s.id !== safeId);
     saveServersConfig(cfg);
-
-    // 3. Clean directory safely with error handling and retry so OS locks never break deletion
-    const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-    if (fs.existsSync(serverDir)) {
-      try {
-        fs.rmSync(serverDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-      } catch (err) {
-        console.warn(`Could not completely clean serverDir ${serverDir} immediately (file locked by Windows):`, err.message);
-        setTimeout(() => {
-          try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
-        }, 2000);
-      }
-    }
     return true;
   } catch (err) {
-    console.error('servers:delete exception:', err);
-    return true; // Still return true so UI removes the server
+    console.error('servers:delete failed:', err);
+    return false;
   }
 });
 
-// =========================================================================
 // SERVER PROCESS CONTROL
 // =========================================================================
 
@@ -771,12 +954,23 @@ async function startServerProcess(serverId) {
   }
 
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  // VPN/tailnet users must not be rejected by Mojang's ISP/AS proxy check.
+  if (server.networkAccess === 'tailscale' || server.hostService === 'tailscale') {
+    const propsPath = path.join(serverDir, 'server.properties');
+    if (fs.existsSync(propsPath)) {
+      const props = fs.readFileSync(propsPath, 'utf-8');
+      const updated = /^prevent-proxy-connections\s*=.*$/m.test(props)
+        ? props.replace(/^prevent-proxy-connections\s*=.*$/m, 'prevent-proxy-connections=false')
+        : `${props}\nprevent-proxy-connections=false\n`;
+      fs.writeFileSync(propsPath, updated, 'utf-8');
+    }
+  }
   const isBedrock = server.engine === 'bedrock';
-  const safeJarName = isBedrock ? 'bedrock_server.exe' : path.basename(server.jarFile || 'server.jar');
-  const jarPath = resolveSafePath(serverDir, safeJarName);
-
-  if (!fs.existsSync(jarPath)) {
-    return { success: false, message: `Server executable "${safeJarName}" not found. Please wait for download or place binary.` };
+  const launchMode = server.launchMode || (isBedrock ? 'native' : 'jar');
+  const launchFile = path.basename(server.launchFile || (isBedrock ? 'bedrock_server.exe' : server.jarFile || 'server.jar'));
+  const launchPath = resolveSafePath(serverDir, launchFile);
+  if (!fs.existsSync(launchPath)) {
+    return { success: false, message: `Server launch file "${launchFile}" is missing. Reinstall the server software from its configuration or restore the file.` };
   }
 
   // Ensure EULA is accepted
@@ -784,25 +978,20 @@ async function startServerProcess(serverId) {
     fs.writeFileSync(path.join(serverDir, 'eula.txt'), 'eula=true\n');
   }
 
-  const jvmArgs = isBedrock ? [] : buildJvmArgs(server);
-  let javaExec = isBedrock ? jarPath : (server.javaPath || 'java');
+  if (launchMode === 'script') {
+    const argsPath = path.join(serverDir, 'user_jvm_args.txt');
+    const existingArgs = fs.existsSync(argsPath) ? fs.readFileSync(argsPath, 'utf8') : '';
+    const preservedArgs = existingArgs.split(/\r?\n/).filter(line => line.trim() && !/^-Xm[sx]/.test(line.trim()));
+    preservedArgs.push(`-Xms${server.minRam || 2}G`, `-Xmx${server.maxRam || 4}G`);
+    fs.writeFileSync(argsPath, preservedArgs.join('\n') + '\n', 'utf8');
+  }
+  const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
+  let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
 
-  // Auto-fallback to app-managed portable Java runtime if 'java' is not on system PATH
-  if (!isBedrock && javaExec === 'java') {
-    const runtimesBase = path.join(DATA_DIR, 'runtimes');
-    if (fs.existsSync(runtimesBase)) {
-      const targetBin = os.platform() === 'win32' ? 'java.exe' : 'java';
-      const findPortable = (dir) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, entry.name);
-          if (entry.isFile() && entry.name.toLowerCase() === targetBin && path.basename(dir).toLowerCase() === 'bin') return full;
-          if (entry.isDirectory()) { const r = findPortable(full); if (r) return r; }
-        }
-        return null;
-      };
-      const found = findPortable(runtimesBase);
-      if (found) javaExec = found;
-    }
+  // Java is selected per server during creation. Do not silently substitute a
+  // different globally detected runtime for an older server's configured version.
+  if (!isBedrock && server.javaPath && server.javaPath !== 'java' && !fs.existsSync(server.javaPath)) {
+    return { success: false, message: `The configured Java runtime for this server is missing: ${server.javaPath}. Reinstall or select the correct Java version in server settings.` };
   }
 
   const session = {
@@ -816,9 +1005,23 @@ async function startServerProcess(serverId) {
   notifyStatus(safeId, 'starting');
 
   try {
-    const child = spawn(javaExec, jvmArgs, {
+    let command = javaExec;
+    let commandArgs = jvmArgs;
+    if (launchMode === 'script') {
+      // Forge/NeoForge own their classpath and JVM argument files; invoke the
+      // generated platform launcher instead of assuming a server.jar exists.
+      command = os.platform() === 'win32' ? 'cmd.exe' : '/bin/sh';
+      commandArgs = os.platform() === 'win32'
+        ? ['/d', '/s', '/c', `${launchFile} nogui`]
+        : [launchFile, 'nogui'];
+    }
+    const child = spawn(command, commandArgs, {
       cwd: serverDir,
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: launchMode === 'script' && !isBedrock
+        ? { ...process.env, PATH: `${path.dirname(javaExec)}${path.delimiter}${process.env.PATH || ''}` }
+        : process.env
     });
 
     session.process = child;
@@ -1316,11 +1519,97 @@ ipcMain.handle('server:delete-addon', async (_e, serverId, fileName) => {
   return false;
 });
 
+ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadUrl) => {
+  try {
+    const safeId = sanitizeId(serverId);
+    if (typeof downloadUrl !== 'string' || !/^https:\/\//i.test(downloadUrl)) throw new Error('Modpack download URL must use HTTPS.');
+    const cfg = loadServersConfig();
+    const server = cfg.servers.find(item => item.id === safeId);
+    if (!server) throw new Error('Server not found.');
+    const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+    const stagingDir = resolveSafePath(SERVERS_DIR, `${safeId}-modpack-staging`);
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const response = await axios.get(downloadUrl, { responseType: 'arraybuffer', timeout: 120000, maxContentLength: 1024 * 1024 * 1024 });
+    const archive = new AdmZip(Buffer.from(response.data));
+    const indexEntry = archive.getEntry('modrinth.index.json');
+    if (!indexEntry) throw new Error('This is not a valid Modrinth .mrpack archive.');
+    const manifest = JSON.parse(indexEntry.getData().toString('utf8'));
+    if (manifest.formatVersion !== 1 || !Array.isArray(manifest.files)) throw new Error('Unsupported Modrinth modpack manifest.');
+    const dependencies = manifest.dependencies || {};
+    const cleanVersion = String(server.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/)?.[1];
+    if (dependencies.minecraft && cleanVersion && dependencies.minecraft !== cleanVersion) {
+      throw new Error(`This pack requires Minecraft ${dependencies.minecraft}, but this server uses ${cleanVersion}. Recreate the server with the pack's Minecraft version.`);
+    }
+    const loaderRequirements = Object.keys(dependencies).filter(key => key !== 'minecraft');
+    const loaderKey = loaderRequirements.find(key => ['fabric-loader', 'forge', 'neoforge', 'quilt-loader'].includes(key));
+    const engineForLoader = { 'fabric-loader': 'fabric', forge: 'forge', neoforge: 'neoforge' };
+    if (loaderKey === 'quilt-loader') throw new Error('Quilt modpacks are not supported by this server build yet.');
+    if (loaderKey && engineForLoader[loaderKey] !== server.engine) {
+      throw new Error(`This pack requires ${loaderKey}, but the server uses ${server.engine}. Recreate it with the matching loader.`);
+    }
+    if (!['fabric', 'forge', 'neoforge'].includes(server.engine) && manifest.files.length) {
+      throw new Error('Modpacks require a modded server engine (Fabric, Forge or NeoForge).');
+    }
+    const serverFiles = manifest.files.filter(file => file.env?.server !== 'unsupported');
+    let completed = 0;
+    let downloadedBytes = 0;
+    const totalBytes = serverFiles.reduce((sum, file) => sum + (Number(file.fileSize) || 0), 0);
+    for (const file of serverFiles) {
+      if (!file.path || path.isAbsolute(file.path) || file.path.split(/[\\/]/).includes('..')) throw new Error('Modpack contains an unsafe file path.');
+      const fileUrl = (file.downloads || []).find(url => /^https:\/\//i.test(url));
+      if (!fileUrl) {
+        if (file.env?.server === 'required') throw new Error(`Required modpack file has no download URL: ${file.path}`);
+        continue;
+      }
+      const target = resolveSafePath(stagingDir, file.path);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const downloaded = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 90000 });
+      const fileBuffer = Buffer.from(downloaded.data);
+      fs.writeFileSync(target, fileBuffer);
+      downloadedBytes += fileBuffer.length;
+      completed++;
+      mainWindow?.webContents.send('download:progress', {
+        status: 'downloading', engine: 'Modpack', mcVersion: server.mcVersion,
+        jarName: path.basename(file.path), downloadedBytes,
+        totalBytes: totalBytes || serverFiles.length, percent: totalBytes ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : Math.round((completed / Math.max(1, serverFiles.length)) * 100)
+      });
+    }
+    const hasServerOverrides = archive.getEntries().some(entry => entry.entryName.startsWith('server-overrides/'));
+    const overridePrefix = hasServerOverrides ? 'server-overrides/' : 'overrides/';
+    for (const entry of archive.getEntries()) {
+      if (entry.isDirectory || !entry.entryName.startsWith(overridePrefix)) continue;
+      const relative = entry.entryName.slice(overridePrefix.length);
+      if (!relative || relative.split(/[\\/]/).includes('..') || path.isAbsolute(relative)) throw new Error('Modpack contains an unsafe override path.');
+      const target = resolveSafePath(stagingDir, relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, entry.getData());
+    }
+    fs.cpSync(stagingDir, serverDir, { recursive: true, force: true });
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    mainWindow?.webContents.send('download:progress', {
+      status: 'completed', engine: 'Modpack', mcVersion: server.mcVersion,
+      jarName: manifest.name || 'Modrinth modpack', downloadedBytes,
+      totalBytes: totalBytes || downloadedBytes, percent: 100
+    });
+    return { success: true, installedFiles: completed, name: manifest.name || 'Modrinth modpack' };
+  } catch (err) {
+    try {
+      const failedId = sanitizeId(serverId);
+      fs.rmSync(resolveSafePath(SERVERS_DIR, `${failedId}-modpack-staging`), { recursive: true, force: true });
+    } catch {}
+    mainWindow?.webContents.send('download:progress', { status: 'error', engine: 'Modpack', error: err.message });
+    return { success: false, message: err.message };
+  }
+});
+
 ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fileName) => {
   const safeId = sanitizeId(serverId);
   const cfg = loadServersConfig();
   const server = cfg.servers.find(s => s.id === safeId);
-  const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server?.engine || '');
+  if (!server) throw new Error('Server not found.');
+  if (typeof downloadUrl !== 'string' || !/^https:\/\//i.test(downloadUrl)) throw new Error('Addon download URL must use HTTPS.');
+  const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server.engine);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
   const targetDir = resolveSafePath(serverDir, isPluginEngine ? 'plugins' : 'mods');
 
@@ -1331,15 +1620,36 @@ ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fil
   const response = await axios({
     method: 'GET',
     url: downloadUrl,
-    responseType: 'stream'
+    responseType: 'stream',
+    timeout: 90000,
+    maxRedirects: 5
   });
-
+  const totalBytes = Number(response.headers['content-length']) || 0;
+  let downloadedBytes = 0;
   const writer = fs.createWriteStream(targetPath);
+  response.data.on('data', chunk => {
+    downloadedBytes += chunk.length;
+    mainWindow?.webContents.send('download:progress', {
+      status: 'downloading', engine: 'Addon', mcVersion: server.mcVersion,
+      jarName: safeFileName, downloadedBytes, totalBytes,
+      percent: totalBytes ? Math.min(99, Math.round(downloadedBytes / totalBytes * 100)) : 0
+    });
+  });
+  response.data.on('error', err => writer.destroy(err));
   response.data.pipe(writer);
 
   return new Promise((resolve, reject) => {
-    writer.on('finish', () => resolve({ success: true, fileName: safeFileName }));
-    writer.on('error', (err) => reject(err));
+    writer.on('finish', () => {
+      mainWindow?.webContents.send('download:progress', {
+        status: 'completed', engine: 'Addon', mcVersion: server.mcVersion,
+        jarName: safeFileName, downloadedBytes, totalBytes: totalBytes || downloadedBytes, percent: 100
+      });
+      resolve({ success: true, fileName: safeFileName });
+    });
+    writer.on('error', err => {
+      mainWindow?.webContents.send('download:progress', { status: 'error', engine: 'Addon', error: err.message });
+      reject(err);
+    });
   });
 });
 
@@ -1563,24 +1873,23 @@ ipcMain.handle('server:get-tunnel-info', async (_e, serverId) => {
 });
 
 ipcMain.handle('tunnel:start-playit', async () => {
-  if (playitProcess) {
-    return { success: true, message: 'Playit is already running' };
-  }
-  try {
-    playitProcess = spawn('playit', [], { stdio: ['pipe', 'pipe', 'pipe'] });
-    playitProcess.stdout.on('data', (data) => {
-      mainWindow?.webContents.send('tunnel:log', data.toString());
+  if (playitProcess) return { success: true, message: 'Playit tunnel is already running.' };
+  return await new Promise(resolve => {
+    let settled = false;
+    const child = spawn('playit', [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const finish = result => { if (!settled) { settled = true; resolve(result); } };
+    child.once('spawn', () => {
+      playitProcess = child;
+      child.stdout.on('data', data => mainWindow?.webContents.send('tunnel:log', data.toString()));
+      child.stderr.on('data', data => mainWindow?.webContents.send('tunnel:log', data.toString()));
+      child.once('close', () => { if (playitProcess === child) playitProcess = null; });
+      finish({ success: true });
     });
-    playitProcess.stderr.on('data', (data) => {
-      mainWindow?.webContents.send('tunnel:log', data.toString());
-    });
-    playitProcess.on('close', () => {
+    child.once('error', err => {
       playitProcess = null;
+      finish({ success: false, message: err.code === 'ENOENT' ? 'Playit CLI is not installed or not on PATH. Install the Playit agent and sign in first.' : err.message });
     });
-    return { success: true };
-  } catch {
-    return { success: false, message: 'playit command not found on PATH. Please install playit.gg CLI.' };
-  }
+  });
 });
 
 ipcMain.handle('tunnel:stop-playit', async () => {
@@ -1789,7 +2098,7 @@ try {
 // JAVA RUNTIME MANAGEMENT (PORTABLE ADOPTIUM TEMURIN + WINGET)
 // =========================================================================
 ipcMain.handle('java:install-portable', async (_e, majorVersion = 21) => {
-  const ver = [8, 11, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
+  const ver = [8, 11, 16, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
   const runtimesDir = path.join(DATA_DIR, 'runtimes', `java-${ver}`);
   fs.mkdirSync(runtimesDir, { recursive: true });
 
@@ -2079,7 +2388,7 @@ ipcMain.handle('network:upnp-forward', async (_e, port = 25565) => {
 // =========================================================================
 ipcMain.handle('discord:update-rpc', async (_e, payload) => {
   const ipcPath = os.platform() === 'win32'
-    ? '\\\\?\\pipe\\discord-ipc-0'
+    ? '\\\\?\\pipe\discord-ipc-0'
     : path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'discord-ipc-0');
   return await new Promise((resolve) => {
     const client = net.connect(ipcPath, () => {

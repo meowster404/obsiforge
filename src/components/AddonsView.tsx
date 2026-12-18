@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ServerConfig, AddonItem } from '../types/electron';
 import { Package, Search, Download, Trash2, Power, AlertTriangle, CheckCircle, ExternalLink, RefreshCw, Star } from 'lucide-react';
 import axios from 'axios';
-import { loadAppPreferences } from '../utils/appPreferences';
+import { neonAuth } from '../services/neonAuth';
 import { customConfirm } from '../utils/dialog';
 import { notifyError } from '../utils/toast';
 
@@ -46,7 +46,7 @@ interface DependencyItem {
 
 export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   const [addonSource, setAddonSource] = useState<AddonSource>('modrinth');
-  const [cfApiKey, setCfApiKey] = useState<string>(() => loadAppPreferences().curseForgeApiKey || '');
+  const [cfApiKey, setCfApiKey] = useState<string>('');
   const [activeSubTab, setActiveSubTab] = useState<'installed' | 'browser'>('browser');
   const [installedAddons, setInstalledAddons] = useState<AddonItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -74,6 +74,26 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   const [installStatusMsg, setInstallStatusMsg] = useState<string>('');
 
   const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server?.engine || '');
+
+  useEffect(() => {
+    let cancelled = false;
+    neonAuth.loadOciConfig().then(config => {
+      if (!cancelled && config?.curseForgeApiKey) setCfApiKey(config.curseForgeApiKey);
+    }).catch(error => console.warn('Unable to load encrypted CurseForge credentials:', error));
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveCurseForgeKey = async () => {
+    const current = await neonAuth.loadOciConfig();
+    const saved = await neonAuth.saveOciConfig({
+      ...(current || {
+        provider: 'oci', tenancyOcid: '', userOcid: '', compartmentOcid: '', fingerprint: '',
+        region: 'us-ashburn-1', privateKeyPem: '', instanceIp: '', instancePort: server?.port || 25565
+      }),
+      curseForgeApiKey: cfApiKey.trim()
+    });
+    if (!saved) throw new Error('Could not save the API key in OS-backed encrypted storage.');
+  };
 
   const loadInstalledAddons = async () => {
     if (!server) return;
@@ -126,6 +146,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
         const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
         const params: any = {
           gameId: 432,
+          classId: targetType === 'modpack' ? 4471 : targetType === 'mod' ? 6 : undefined,
           searchFilter: searchQuery.trim() || undefined,
           sortField: targetSort === 'updated' ? 3 : 2,
           sortOrder: 'desc',
@@ -148,7 +169,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           downloads: m.downloadCount || 0,
           follows: m.thumbsUpCount || 0,
           author: m.authors?.[0]?.name || 'Author',
-          project_type: 'mod',
+          project_type: targetType === 'modpack' ? 'modpack' : 'mod',
           categories: (m.categories || []).map((c: any) => c.name),
           versions: cleanVer ? [cleanVer] : [],
           latest_version: m.latestFiles?.[0]?.downloadUrl || '',
@@ -312,20 +333,62 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
       return;
     }
 
-    if (project.project_id.startsWith('cf:')) {
-      const dlUrl = project.latest_version;
-      if (!dlUrl) {
-        setInstallStatusMsg(`No direct download URL available from CurseForge for "${project.title}".`);
-        return;
-      }
-      const fileName = dlUrl.split('/').pop() || `${project.slug}.jar`;
+    if (project.project_type === 'modpack') {
       setResolvingDependency(true);
+      setInstallStatusMsg(`Resolving server-compatible release for ${project.title}...`);
       try {
-        await window.mcServerAPI.installAddonFromUrl(server.id, dlUrl, fileName);
-        setInstallStatusMsg(`Installed "${project.title}" from CurseForge.`);
-        loadInstalledAddons();
+        const versionsRes = await axios.get(`https://api.modrinth.com/v2/project/${project.project_id}/version`);
+        const cleanVersion = extractCleanMcVersion(server.mcVersion);
+        const compatible = (versionsRes.data || []).find((version: any) => {
+          const hasMinecraft = !cleanVersion || version.game_versions?.includes(cleanVersion);
+          const hasLoader = !version.loaders?.length || version.loaders.includes(server.engine);
+          return hasMinecraft && hasLoader && version.files?.some((file: any) => file.filename?.endsWith('.mrpack'));
+        });
+        if (!compatible) throw new Error(`No modpack release matches Minecraft ${cleanVersion} and ${server.engine}.`);
+        const packFile = compatible.files.find((file: any) => file.primary && file.filename?.endsWith('.mrpack'))
+          || compatible.files.find((file: any) => file.filename?.endsWith('.mrpack'));
+        const result = await window.mcServerAPI.installModrinthModpack(server.id, packFile.url);
+        if (!result.success) throw new Error(result.message || 'Modpack installation failed.');
+        setInstallStatusMsg(`Installed ${result.name || project.title} with ${result.installedFiles || 0} server files.`);
+        await loadInstalledAddons();
+      } catch (error: any) {
+        setInstallStatusMsg(`Modpack install failed: ${error.message}`);
+      } finally {
+        setResolvingDependency(false);
+      }
+      return;
+    }
+
+    if (project.project_id.startsWith('cf:') && project.project_type === 'modpack') {
+      setInstallStatusMsg('CurseForge modpack archives are not supported by the current installer yet. Use the Modrinth source for .mrpack installation.');
+      return;
+    }
+
+    if (project.project_id.startsWith('cf:')) {
+      setResolvingDependency(true);
+      setInstallStatusMsg(`Finding a compatible CurseForge file for "${project.title}"...`);
+      try {
+        const modId = Number(project.project_id.slice(3));
+        const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+        const cleanVersion = extractCleanMcVersion(server.mcVersion);
+        const params: Record<string, string | number> = { pageSize: 50, index: 0 };
+        if (cleanVersion) params.gameVersion = cleanVersion;
+        if (loaderMap[server.engine]) params.modLoaderType = loaderMap[server.engine];
+        const filesRes = await axios.get(`https://api.curseforge.com/v1/mods/${modId}/files`, {
+          params,
+          headers: { 'x-api-key': cfApiKey.trim(), Accept: 'application/json' }
+        });
+        const file = (filesRes.data?.data || []).find((candidate: any) =>
+          candidate.isAvailable !== false && candidate.downloadUrl && candidate.fileName
+        );
+        if (!file) {
+          throw new Error(`No downloadable file matches Minecraft ${cleanVersion || 'version'} and ${server.engine}.`);
+        }
+        await window.mcServerAPI.installAddonFromUrl(server.id, file.downloadUrl, file.fileName);
+        setInstallStatusMsg(`Installed "${project.title}" (${file.fileName}) from CurseForge.`);
+        await loadInstalledAddons();
       } catch (err: any) {
-        setInstallStatusMsg(`CurseForge install failed: ${err.message}`);
+        setInstallStatusMsg(`CurseForge install failed: ${err.response?.status === 403 ? 'API key rejected or file access denied.' : err.message}`);
       } finally {
         setResolvingDependency(false);
       }
@@ -594,10 +657,14 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           <button
             type="button"
             className="cli-btn"
-            onClick={() => {
-              const prefs = loadAppPreferences();
-              localStorage.setItem('obsiforge_app_prefs', JSON.stringify({ ...prefs, curseForgeApiKey: cfApiKey }));
-              handleSearch(undefined, undefined, 'curseforge');
+            onClick={async () => {
+              try {
+                await saveCurseForgeKey();
+                setInstallStatusMsg('CurseForge API key saved securely.');
+                handleSearch(undefined, undefined, 'curseforge');
+              } catch (error: any) {
+                setInstallStatusMsg(error.message || 'Failed to save CurseForge API key securely.');
+              }
             }}
           >
             Save &amp; Search
@@ -697,9 +764,11 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '12px' }}>
             {searchResults.map((proj) => {
               const isCompatible = server ? (
-                server.engine === 'vanilla' ||
-                proj.categories.includes(server.engine) ||
-                (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
+                proj.project_type === 'modpack'
+                  ? ['fabric', 'forge', 'neoforge'].includes(server.engine)
+                  : server.engine === 'vanilla' ||
+                    proj.categories.includes(server.engine) ||
+                    (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
               ) : true;
 
               return (

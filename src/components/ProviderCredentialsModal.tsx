@@ -147,6 +147,11 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Access Key ID (Optional)</label>
                 <input type="text" className="cli-input" placeholder="AKIA..." value={config.awsAccessKeyId || ''} onChange={(e) => setConfig({ ...config, awsAccessKeyId: e.target.value })} />
               </div>
+              <div>
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Secret Access Key</label>
+                <input type="password" className="cli-input" placeholder="Secret access key" value={config.awsSecretAccessKey || ''} onChange={(e) => setConfig({ ...config, awsSecretAccessKey: e.target.value })} />
+              </div>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Credentials are encrypted locally. AWS CLI must also be installed for authentication validation and AWS operations.</p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
                   <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default AWS Region</label>
@@ -162,6 +167,7 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
 
           {providerId === 'gcp' && (
             <>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Sign in with <code>gcloud auth login</code> and set the project with <code>gcloud config set project YOUR_PROJECT_ID</code>. ObsiForge verifies the active CLI account before continuing.</p>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>GCP Project ID</label>
                 <input type="text" className="cli-input" placeholder="my-minecraft-project" value={config.gcpProjectId || ''} onChange={(e) => setConfig({ ...config, gcpProjectId: e.target.value })} />
@@ -181,6 +187,7 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
 
           {providerId === 'azure' && (
             <>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Sign in with <code>az login</code>. ObsiForge checks the active Azure CLI account before continuing.</p>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default Resource Group</label>
                 <input type="text" className="cli-input" placeholder="obsiforge-rg" value={config.azureResourceGroup || ''} onChange={(e) => setConfig({ ...config, azureResourceGroup: e.target.value })} />

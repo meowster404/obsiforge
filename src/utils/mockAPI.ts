@@ -52,11 +52,15 @@ export function initializeMockAPIIfNeeded() {
         hostname: 'MAINFRAME-NODE-01',
         dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\terminal-mc-data'
       }),
-      detectJavaRuntimes: async () => [
+      getTailscaleStatus: async () => ({ installed: true, connected: true, ip: '100.64.0.10', platform: 'win32', installCommand: 'winget install --id Tailscale.Tailscale -e', message: 'Mock Tailscale is installed and connected.' }),
+      getStorageLocation: async () => ({ dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data', defaultDataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data' }),
+      chooseStorageLocation: async () => ({ success: true, dataDir: 'D:\\ObsiForgeData', migratedServers: mockServers.length, message: 'Mock storage migration completed.' }),
+      checkCloudCredentials: async (provider) => ({ success: true, account: 'mock-account', message: `Mock ${provider.toUpperCase()} credentials are configured.` }),
+      detectJavaRuntimes: async (requiredMajor?: number) => [
         { path: 'C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.3.9-hotspot\\bin\\java.exe', version: '21.0.3', majorVersion: 21, label: 'Eclipse Adoptium Java 21' },
         { path: 'C:\\Program Files\\Java\\jdk-17.0.8\\bin\\java.exe', version: '17.0.8', majorVersion: 17, label: 'Oracle Java 17' },
         { path: 'java', version: 'System PATH', majorVersion: 21, label: 'System Default Java' }
-      ],
+      ].filter(runtime => !requiredMajor || runtime.majorVersion === requiredMajor),
       openExternalUrl: async (url) => { window.open(url, '_blank'); return true; },
       openFolder: async () => true,
 
@@ -72,8 +76,9 @@ export function initializeMockAPIIfNeeded() {
           port: cfg.port || 25565,
           minRam: cfg.minRam || 2,
           maxRam: cfg.maxRam || 4,
-          javaPath: 'java',
+          javaPath: cfg.javaPath || 'java',
           jarFile: 'server.jar',
+          networkAccess: cfg.networkAccess || 'none',
           tunnelAddress: `${cleanName}.${randCode}.obsiforge.ply.gg`,
           onlineMode: cfg.onlineMode !== undefined ? cfg.onlineMode : false,
           autoRestart: true,
@@ -207,6 +212,7 @@ export function initializeMockAPIIfNeeded() {
       toggleAddon: async () => true,
       deleteAddon: async () => true,
       installAddonFromUrl: async (_id, _u, fileName) => ({ success: true, fileName }),
+      installModrinthModpack: async () => ({ success: true, installedFiles: 3, name: 'Demo Modpack' }),
       installAddonFromFile: async (_id, path) => ({ success: true, fileName: path }),
       inspectJar: async (filePath) => {
         if (filePath.toLowerCase().includes('fabric')) {

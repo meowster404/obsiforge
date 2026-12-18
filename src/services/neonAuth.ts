@@ -37,6 +37,8 @@ export interface OciGuiConfig {
   allocatedCpus?: number;
   // Multi-cloud provider fields (AWS / GCP / Azure)
   awsAccessKeyId?: string;
+  awsSecretAccessKey?: string;
+  curseForgeApiKey?: string;
   awsInstanceType?: string;
   gcpProjectId?: string;
   gcpZone?: string;

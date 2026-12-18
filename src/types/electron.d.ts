@@ -8,10 +8,13 @@ export interface ServerConfig {
   maxRam: number;
   javaPath: string;
   jarFile: string;
+  launchMode?: 'jar' | 'script' | 'native';
+  launchFile?: string;
   onlineMode: boolean;
   gamemode?: 'survival' | 'creative' | 'adventure' | 'spectator';
   hardcore?: boolean;
-  hostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale';
+  hostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale'; // tailscale retained for legacy server records
+  networkAccess?: 'none' | 'tailscale' | 'playit';
   hostRegion?: string;
   autoRestart: boolean;
   autoBackupInterval?: 'off' | '2h' | '6h' | '24h';
@@ -106,7 +109,11 @@ export interface WorldInfo {
 
 export interface McServerAPI {
   getSystemInfo: () => Promise<SystemInfo>;
-  detectJavaRuntimes: () => Promise<JavaRuntime[]>;
+  getTailscaleStatus: () => Promise<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string }>;
+  getStorageLocation: () => Promise<{ dataDir: string; defaultDataDir: string }>;
+  chooseStorageLocation: () => Promise<{ success: boolean; cancelled?: boolean; dataDir?: string; migratedServers?: number; message?: string }>;
+  checkCloudCredentials: (provider: 'aws' | 'gcp' | 'azure') => Promise<{ success: boolean; account?: string; message: string }>;
+  detectJavaRuntimes: (requiredMajor?: number) => Promise<JavaRuntime[]>;
   openExternalUrl: (url: string) => Promise<boolean>;
   openFolder: (path: string) => Promise<boolean>;
 
@@ -138,6 +145,7 @@ export interface McServerAPI {
   toggleAddon: (serverId: string, fileName: string, enable: boolean) => Promise<boolean>;
   deleteAddon: (serverId: string, fileName: string) => Promise<boolean>;
   installAddonFromUrl: (serverId: string, downloadUrl: string, fileName: string) => Promise<{ success: boolean; fileName: string }>;
+  installModrinthModpack: (serverId: string, downloadUrl: string) => Promise<{ success: boolean; installedFiles?: number; name?: string; message?: string }>;
   installAddonFromFile: (serverId: string, sourcePath: string) => Promise<{ success: boolean; fileName: string }>;
   inspectJar: (filePath: string) => Promise<{ type: string; id: string; name: string; version?: string; requiredDeps: string[] } | null>;
 
