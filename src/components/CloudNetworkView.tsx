@@ -250,7 +250,7 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
     return `127.0.0.1:${currentPort}`;
   };
 
-  const tailscaleCmd = `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up${ociConfig.tailscaleAuthKey ? ` --authkey=${ociConfig.tailscaleAuthKey}` : ''} --ssh`;
+  const tailscaleCmd = `tailscale ip -4`;
 
   return (
     <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', height: '100%', flex: 1, background: 'var(--bg-main)', gap: '16px', overflowY: 'auto' }}>
