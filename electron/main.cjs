@@ -365,7 +365,6 @@ function applyAntiCheatAndHardening(serverDir, engine) {
   if (fs.existsSync(propFile)) {
     let raw = fs.readFileSync(propFile, 'utf-8');
     const hardenRules = [
-      ['prevent-proxy-connections', 'true'],
       ['allow-flight', 'false'],
       ['rate-limit', '100'],
       ['network-compression-threshold', '256'],
@@ -463,7 +462,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     'simulation-distance=8',
     'white-list=false',
     'allow-flight=false',
-    'prevent-proxy-connections=true',
+    'prevent-proxy-connections=false',
     'rate-limit=100',
     'network-compression-threshold=256',
     'sync-chunk-writes=true',
@@ -503,9 +502,15 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   // Automatically apply anti-cheat & anti-xray defenses
   applyAntiCheatAndHardening(serverDir, newServer.engine);
 
-  // Download engine jar asynchronously
+  // Wait for the server software to finish downloading before exposing the server in the UI.
+  // Previously this ran in the background, so users could start a server before server.jar existed.
   if (serverData.downloadEngine) {
-    downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion);
+    try {
+      await downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion);
+    } catch (err) {
+      try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      throw new Error(`Could not install ${newServer.engine} server software: ${err.message}`);
+    }
   }
 
   cfg.servers.push(newServer);
@@ -647,23 +652,24 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
 
     response.data.pipe(writer);
 
-    writer.on('finish', () => {
-      mainWindow?.webContents.send('download:progress', {
-        status: 'completed',
-        engine,
-        mcVersion: resolvedVersion,
-        jarName,
-        downloadedBytes,
-        totalBytes: downloadedBytes,
-        percent: 100
-      });
+    await new Promise((resolve, reject) => {
+      response.data.on('error', reject);
+      writer.on('finish', resolve);
+      writer.on('error', reject);
+      response.data.pipe(writer);
     });
-    writer.on('error', (err) => {
-      mainWindow?.webContents.send('download:progress', { status: 'error', engine, error: err.message });
+
+    if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size === 0) {
+      throw new Error('The downloaded server file is missing or empty.');
+    }
+    mainWindow?.webContents.send('download:progress', {
+      status: 'completed', engine, mcVersion: resolvedVersion, jarName,
+      downloadedBytes, totalBytes: downloadedBytes, percent: 100
     });
   } catch (err) {
     console.error('Engine download failed:', err);
     mainWindow?.webContents.send('download:progress', { status: 'error', engine, error: err.message });
+    throw err;
   }
 }
 
@@ -771,6 +777,17 @@ async function startServerProcess(serverId) {
   }
 
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  // VPN/tailnet users must not be rejected by Mojang's ISP/AS proxy check.
+  if (server.hostService === 'tailscale') {
+    const propsPath = path.join(serverDir, 'server.properties');
+    if (fs.existsSync(propsPath)) {
+      const props = fs.readFileSync(propsPath, 'utf-8');
+      const updated = /^prevent-proxy-connections\\s*=.*$/m.test(props)
+        ? props.replace(/^prevent-proxy-connections\\s*=.*$/m, 'prevent-proxy-connections=false')
+        : `${props}\\nprevent-proxy-connections=false\\n`;
+      fs.writeFileSync(propsPath, updated, 'utf-8');
+    }
+  }
   const isBedrock = server.engine === 'bedrock';
   const safeJarName = isBedrock ? 'bedrock_server.exe' : path.basename(server.jarFile || 'server.jar');
   const jarPath = resolveSafePath(serverDir, safeJarName);
