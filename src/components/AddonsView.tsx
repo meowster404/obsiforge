@@ -313,19 +313,30 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
     }
 
     if (project.project_id.startsWith('cf:')) {
-      const dlUrl = project.latest_version;
-      if (!dlUrl) {
-        setInstallStatusMsg(`No direct download URL available from CurseForge for "${project.title}".`);
-        return;
-      }
-      const fileName = dlUrl.split('/').pop() || `${project.slug}.jar`;
       setResolvingDependency(true);
+      setInstallStatusMsg(`Finding a compatible CurseForge file for "${project.title}"...`);
       try {
-        await window.mcServerAPI.installAddonFromUrl(server.id, dlUrl, fileName);
-        setInstallStatusMsg(`Installed "${project.title}" from CurseForge.`);
-        loadInstalledAddons();
+        const modId = Number(project.project_id.slice(3));
+        const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+        const cleanVersion = extractCleanMcVersion(server.mcVersion);
+        const params: Record<string, string | number> = { pageSize: 50, index: 0 };
+        if (cleanVersion) params.gameVersion = cleanVersion;
+        if (loaderMap[server.engine]) params.modLoaderType = loaderMap[server.engine];
+        const filesRes = await axios.get(`https://api.curseforge.com/v1/mods/${modId}/files`, {
+          params,
+          headers: { 'x-api-key': cfApiKey.trim(), Accept: 'application/json' }
+        });
+        const file = (filesRes.data?.data || []).find((candidate: any) =>
+          candidate.isAvailable !== false && candidate.downloadUrl && candidate.fileName
+        );
+        if (!file) {
+          throw new Error(`No downloadable file matches Minecraft ${cleanVersion || 'version'} and ${server.engine}.`);
+        }
+        await window.mcServerAPI.installAddonFromUrl(server.id, file.downloadUrl, file.fileName);
+        setInstallStatusMsg(`Installed "${project.title}" (${file.fileName}) from CurseForge.`);
+        await loadInstalledAddons();
       } catch (err: any) {
-        setInstallStatusMsg(`CurseForge install failed: ${err.message}`);
+        setInstallStatusMsg(`CurseForge install failed: ${err.response?.status === 403 ? 'API key rejected or file access denied.' : err.message}`);
       } finally {
         setResolvingDependency(false);
       }
