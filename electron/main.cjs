@@ -842,7 +842,7 @@ ipcMain.handle('servers:delete', async (_e, serverId) => {
   if (backupTimer) { clearInterval(backupTimer); autoBackupTimers.delete(safeId); }
   if (session?.process) {
     session.status = 'stopping';
-    try { session.process.stdin?.write('stop\\n'); } catch {}
+    try { session.process.stdin?.write('stop\n'); } catch {}
     await new Promise(resolve => {
       const child = session.process;
       if (!child || child.exitCode !== null) return resolve();
@@ -927,8 +927,8 @@ async function startServerProcess(serverId) {
     const propsPath = path.join(serverDir, 'server.properties');
     if (fs.existsSync(propsPath)) {
       const props = fs.readFileSync(propsPath, 'utf-8');
-      const updated = /^prevent-proxy-connections\\s*=.*$/m.test(props)
-        ? props.replace(/^prevent-proxy-connections\\s*=.*$/m, 'prevent-proxy-connections=false')
+      const updated = /^prevent-proxy-connections\s*=.*$/m.test(props)
+        ? props.replace(/^prevent-proxy-connections\s*=.*$/m, 'prevent-proxy-connections=false')
         : `${props}\nprevent-proxy-connections=false\n`;
       fs.writeFileSync(propsPath, updated, 'utf-8');
     }
