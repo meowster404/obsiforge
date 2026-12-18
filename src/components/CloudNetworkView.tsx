@@ -28,12 +28,14 @@ interface CloudNetworkViewProps {
   onConfigUpdated?: (config: OciGuiConfig) => void;
 }
 
-type HostTab = 'local' | CloudProvider | 'aternos' | 'tailscale';
+type HostTab = 'local' | CloudProvider | 'aternos';
 
 export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onConfigUpdated }) => {
   const [selectedHost, setSelectedHost] = useState<HostTab>(
-    (server?.hostService as HostTab) || 'local'
+    (server?.hostService === 'tailscale' ? 'local' : server?.hostService as HostTab) || 'local'
   );
+  const [selectedNetworkAccess, setSelectedNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>(server?.networkAccess || (server?.hostService === 'tailscale' ? 'tailscale' : 'none'));
+  const [tailscaleStatus, setTailscaleStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
 
   const [ociConfig, setOciConfig] = useState<OciGuiConfig>({
@@ -83,6 +85,7 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
   const [aternosRunning, setAternosRunning] = useState(false);
 
   useEffect(() => {
+    window.mcServerAPI?.getTailscaleStatus?.().then(setTailscaleStatus).catch(() => setTailscaleStatus(null));
     if (window.mcServerAPI) {
       window.mcServerAPI.getAternosWakeStatus?.().then((st) => {
         if (st?.running) setAternosRunning(true);
@@ -331,7 +334,7 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
                selectedHost === 'gcp' ? 'Google Cloud (GCP)' :
                selectedHost === 'azure' ? 'Microsoft Azure' :
                selectedHost === 'aternos' ? 'Aternos Auto-Wake' :
-               selectedHost === 'tailscale' ? 'Tailscale Mesh VPN' : 'Local Host'}
+               'Local Host'}
             </div>
             <div className="text-muted" style={{ fontSize: '11.5px' }}>
               Showing network &amp; host configuration for this server
@@ -357,14 +360,29 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
             <option value="aws">AWS EC2</option>
             <option value="gcp">Google GCP</option>
             <option value="azure">Azure VM</option>
-            <option value="tailscale">Tailscale Mesh VPN</option>
             <option value="aternos">Aternos Auto-Wake</option>
           </select>
         </div>
       </div>
 
+      {selectedHost === 'local' && (
+        <div className="cli-pane" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <label style={{ fontSize: '12px', fontWeight: 600 }}>Network access</label>
+          <select className="cli-select" value={selectedNetworkAccess} onChange={e => {
+            const next = e.target.value as 'none' | 'tailscale' | 'playit';
+            setSelectedNetworkAccess(next);
+            if (server) window.mcServerAPI.updateServer(server.id, { networkAccess: next, hostService: 'local' });
+          }}>
+            <option value="none">Local network only</option>
+            <option value="tailscale">Tailscale</option>
+            <option value="playit">Playit.gg tunnel</option>
+          </select>
+          <span className="text-muted" style={{ fontSize: '11px' }}>Select one connection method; hosting remains Local.</span>
+        </div>
+      )}
+
       {/* Tailscale-only Server View */}
-      {selectedHost === 'tailscale' && (
+      {selectedNetworkAccess === 'tailscale' && (
         <div className="cli-pane" style={{ flexShrink: 0 }}>
           <div className="cli-pane-header">
             <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
@@ -375,6 +393,17 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
             <p className="text-muted" style={{ fontSize: '12px', margin: 0 }}>
               Connect friends over your encrypted WireGuard Tailnet without opening public router ports.
             </p>
+            <div style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600 }}>{tailscaleStatus?.message || 'Checking whether Tailscale is installed…'}</div>
+              {tailscaleStatus?.ip && <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px' }}>Tailnet IP: {tailscaleStatus.ip}</div>}
+              {tailscaleStatus && !tailscaleStatus.installed && <div style={{ marginTop: '8px' }}>
+                <div className="text-muted" style={{ fontSize: '11px', marginBottom: '5px' }}>Install command for {tailscaleStatus.platform === 'darwin' ? 'macOS' : tailscaleStatus.platform === 'win32' ? 'Windows' : 'Linux'}:</div>
+                <code style={{ display: 'block', padding: '8px', overflowWrap: 'anywhere' }}>{tailscaleStatus.installCommand}</code>
+                {tailscaleStatus.platform === 'darwin' && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>After installation, open the Tailscale app and sign in. The Linux shell installer is not used on macOS.</div>}
+              </div>}
+              {tailscaleStatus?.installed && !tailscaleStatus.connected && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>Run <code>tailscale up</code> (or sign in through the macOS app), then refresh the status.</div>}
+              <button type="button" className="cli-btn cli-btn-muted" style={{ marginTop: '8px' }} onClick={() => window.mcServerAPI.getTailscaleStatus().then(setTailscaleStatus)}>Refresh status</button>
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <input type="text" className="cli-input" placeholder="Tailscale IP (100.x.y.z)" value={ociConfig.tailscaleIp || ''} onChange={(e) => setOciConfig({ ...ociConfig, tailscaleIp: e.target.value.trim() })} />
               <input type="text" className="cli-input" placeholder="MagicDNS (mc.tailnet.ts.net)" value={ociConfig.tailscaleHostname || ''} onChange={(e) => setOciConfig({ ...ociConfig, tailscaleHostname: cleanMinecraftAddress(e.target.value) })} />
