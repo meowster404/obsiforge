@@ -868,9 +868,9 @@ async function startServerProcess(serverId) {
   if (launchMode === 'script') {
     const argsPath = path.join(serverDir, 'user_jvm_args.txt');
     const existingArgs = fs.existsSync(argsPath) ? fs.readFileSync(argsPath, 'utf8') : '';
-    const preservedArgs = existingArgs.split(/\\r?\\n/).filter(line => line.trim() && !/^-Xm[sx]/.test(line.trim()));
+    const preservedArgs = existingArgs.split(/\r?\n/).filter(line => line.trim() && !/^-Xm[sx]/.test(line.trim()));
     preservedArgs.push(`-Xms${server.minRam || 2}G`, `-Xmx${server.maxRam || 4}G`);
-    fs.writeFileSync(argsPath, preservedArgs.join('\\n') + '\\n', 'utf8');
+    fs.writeFileSync(argsPath, preservedArgs.join('\n') + '\n', 'utf8');
   }
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
   let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
