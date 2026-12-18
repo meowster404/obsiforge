@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ServerConfig, AddonItem } from '../types/electron';
 import { Package, Search, Download, Trash2, Power, AlertTriangle, CheckCircle, ExternalLink, RefreshCw, Star } from 'lucide-react';
 import axios from 'axios';
-import { loadAppPreferences } from '../utils/appPreferences';
+import { neonAuth } from '../services/neonAuth';
 import { customConfirm } from '../utils/dialog';
 import { notifyError } from '../utils/toast';
 
@@ -46,7 +46,7 @@ interface DependencyItem {
 
 export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   const [addonSource, setAddonSource] = useState<AddonSource>('modrinth');
-  const [cfApiKey, setCfApiKey] = useState<string>(() => loadAppPreferences().curseForgeApiKey || '');
+  const [cfApiKey, setCfApiKey] = useState<string>('');
   const [activeSubTab, setActiveSubTab] = useState<'installed' | 'browser'>('browser');
   const [installedAddons, setInstalledAddons] = useState<AddonItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -74,6 +74,26 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   const [installStatusMsg, setInstallStatusMsg] = useState<string>('');
 
   const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server?.engine || '');
+
+  useEffect(() => {
+    let cancelled = false;
+    neonAuth.loadOciConfig().then(config => {
+      if (!cancelled && config?.curseForgeApiKey) setCfApiKey(config.curseForgeApiKey);
+    }).catch(error => console.warn('Unable to load encrypted CurseForge credentials:', error));
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveCurseForgeKey = async () => {
+    const current = await neonAuth.loadOciConfig();
+    const saved = await neonAuth.saveOciConfig({
+      ...(current || {
+        provider: 'oci', tenancyOcid: '', userOcid: '', compartmentOcid: '', fingerprint: '',
+        region: 'us-ashburn-1', privateKeyPem: '', instanceIp: '', instancePort: server?.port || 25565
+      }),
+      curseForgeApiKey: cfApiKey.trim()
+    });
+    if (!saved) throw new Error('Could not save the API key in OS-backed encrypted storage.');
+  };
 
   const loadInstalledAddons = async () => {
     if (!server) return;
@@ -605,10 +625,14 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           <button
             type="button"
             className="cli-btn"
-            onClick={() => {
-              const prefs = loadAppPreferences();
-              localStorage.setItem('obsiforge_app_prefs', JSON.stringify({ ...prefs, curseForgeApiKey: cfApiKey }));
-              handleSearch(undefined, undefined, 'curseforge');
+            onClick={async () => {
+              try {
+                await saveCurseForgeKey();
+                setInstallStatusMsg('CurseForge API key saved securely.');
+                handleSearch(undefined, undefined, 'curseforge');
+              } catch (error: any) {
+                setInstallStatusMsg(error.message || 'Failed to save CurseForge API key securely.');
+              }
             }}
           >
             Save &amp; Search
