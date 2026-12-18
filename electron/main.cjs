@@ -650,8 +650,6 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion) {
       }
     });
 
-    response.data.pipe(writer);
-
     await new Promise((resolve, reject) => {
       response.data.on('error', reject);
       writer.on('finish', resolve);
