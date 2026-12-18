@@ -764,9 +764,11 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '12px' }}>
             {searchResults.map((proj) => {
               const isCompatible = server ? (
-                server.engine === 'vanilla' ||
-                proj.categories.includes(server.engine) ||
-                (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
+                proj.project_type === 'modpack'
+                  ? ['fabric', 'forge', 'neoforge'].includes(server.engine)
+                  : server.engine === 'vanilla' ||
+                    proj.categories.includes(server.engine) ||
+                    (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
               ) : true;
 
               return (
