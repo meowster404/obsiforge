@@ -20,7 +20,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   initialHostService = 'local'
 }) => {
   const [name, setName] = useState('NODE_SURVIVAL_01');
-  const [engine, setEngine] = useState<'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge' | 'bedrock'>('paper');
+  const [engine, setEngine] = useState<'paper' | 'purpur' | 'fabric' | 'vanilla' | 'forge' | 'neoforge' | 'bedrock'>('paper');
   const [mcVersion, setMcVersion] = useState('Latest Release (Auto-Detect: 1.21.4)');
   const [versions, setVersions] = useState<string[]>([
     'Latest Release (Auto-Detect: 1.21.4)',
@@ -44,6 +44,24 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localRamLimit, setLocalRamLimit] = useState(2);
+  const [localMemoryInfo, setLocalMemoryInfo] = useState<{ totalMem: number; freeMem: number; cpus: number } | null>(null);
+  const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
+
+  useEffect(() => {
+    if (!isOpen || hostService !== 'local' || !window.mcServerAPI?.getSystemInfo) return;
+    let cancelled = false;
+    window.mcServerAPI.getSystemInfo().then(info => {
+      if (cancelled) return;
+      setLocalMemoryInfo({ totalMem: info.totalMem, freeMem: info.freeMem, cpus: info.cpus });
+      // Leave memory for Windows, ObsiForge, Java overhead and background apps.
+      const safeCap = Math.max(1, Math.min(info.totalMem - 2, info.freeMem - 1));
+      setLocalRamLimit(safeCap);
+      setMaxRam(current => Math.min(Math.max(1, current), safeCap));
+      setMinRam(current => Math.min(current, Math.max(1, safeCap)));
+    }).catch(error => console.warn('Unable to inspect local memory:', error));
+    return () => { cancelled = true; };
+  }, [isOpen, hostService]);
 
   const handleGenerateRandomSeed = () => {
     const sign = Math.random() > 0.5 ? '' : '-';
@@ -222,6 +240,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   <option value="fabric">Fabric (Modern Mods)</option>
                   <option value="vanilla">Vanilla (Official Mojang)</option>
                   <option value="forge">Forge (Classic Modpacks)</option>
+                  <option value="neoforge">NeoForge (Modern Forge Mods)</option>
                   <option value="bedrock">Bedrock Dedicated Server (MCPE)</option>
                 </select>
               </div>
@@ -272,7 +291,12 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               />
             </div>
 
-            {/* RAM Allocation based on Cloud Tier */}
+            {/* RAM Allocation based on detected host capacity */}
+            {hostService === 'local' && (
+              <div style={{ padding: '9px 11px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '11px', color: 'var(--muted-text)' }}>
+                {localMemoryInfo ? `This PC: ${localMemoryInfo.totalMem} GB RAM · ${localMemoryInfo.freeMem} GB currently free · ${localMemoryInfo.cpus} CPU threads. Up to ${localRamLimit} GB is offered to the server, keeping memory reserved for Windows and other apps.` : 'Detecting this PC’s memory and CPU capacity…'}
+              </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
@@ -282,7 +306,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                 <input
                   type="range"
                   min="1"
-                  max={Math.max(2, Math.floor(maxCloudRam / 2))}
+                  max={Math.max(1, effectiveRamLimit)}
                   value={minRam}
                   onChange={(e) => setMinRam(parseInt(e.target.value, 10))}
                   style={{ width: '100%', accentColor: 'var(--amethyst)' }}
@@ -291,14 +315,14 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                   <label style={{ fontSize: '11px', fontWeight: 600 }}>MAX RAM (-Xmx):</label>
-                  <span className="text-amethyst" style={{ fontSize: '11px', fontWeight: 700 }}>{maxRam} GB / {maxCloudRam} GB</span>
+                  <span className="text-amethyst" style={{ fontSize: '11px', fontWeight: 700 }}>{Math.min(maxRam, effectiveRamLimit)} GB / {effectiveRamLimit} GB</span>
                 </div>
                 <input
                   type="range"
                   min="1"
-                  max={maxCloudRam}
-                  value={maxRam}
-                  onChange={(e) => setMaxRam(parseInt(e.target.value, 10))}
+                  max={Math.max(1, effectiveRamLimit)}
+                  value={Math.min(maxRam, effectiveRamLimit)}
+                  onChange={(e) => setMaxRam(Math.max(1, parseInt(e.target.value, 10)))}
                   style={{ width: '100%', accentColor: 'var(--amethyst)' }}
                 />
               </div>
