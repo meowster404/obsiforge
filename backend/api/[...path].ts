@@ -3,7 +3,7 @@
  * handled by the shared router in ../src/index.ts. Secrets come from Vercel
  * environment variables (DATABASE_URL, JWT_SECRET).
  */
-import worker from '../src/index';
+import worker from '../src/index.js';
 
 export default {
   fetch(req: Request): Promise<Response> {
