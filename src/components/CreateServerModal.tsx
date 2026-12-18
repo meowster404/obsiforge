@@ -3,6 +3,7 @@ import { X, Download } from 'lucide-react';
 import { ENDPOINTS } from '../config/endpoints';
 import { ProviderIcon } from './ProviderIcons';
 import { notifyError } from '../utils/toast';
+import { neonAuth } from '../services/neonAuth';
 
 interface CreateServerModalProps {
   isOpen: boolean;
@@ -133,6 +134,17 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
     e.preventDefault();
     setIsSubmitting(true);
     try {
+      if (['oci', 'aws', 'gcp', 'azure'].includes(hostService)) {
+        if (hostService === 'oci') {
+          const credentials = await neonAuth.loadOciConfig();
+          const complete = Boolean(credentials?.tenancyOcid && credentials?.userOcid &&
+            credentials?.compartmentOcid && credentials?.fingerprint && credentials?.privateKeyPem);
+          if (!complete) throw new Error('Oracle Cloud credentials are missing. Open the Cloud Network settings, enter your OCI tenancy/user/compartment IDs, fingerprint and private key, then save securely before creating an OCI server.');
+        } else {
+          const auth = await window.mcServerAPI.checkCloudCredentials(hostService);
+          if (!auth.success) throw new Error(auth.message);
+        }
+      }
       await onCreate({
         name,
         engine,
