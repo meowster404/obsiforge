@@ -320,7 +320,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   min="1"
                   max={Math.max(1, effectiveRamLimit)}
                   value={minRam}
-                  onChange={(e) => setMinRam(parseInt(e.target.value, 10))}
+                  onChange={(e) => setMinRam(Math.min(parseInt(e.target.value, 10), maxRam))}
                   style={{ width: '100%', accentColor: 'var(--amethyst)' }}
                 />
               </div>
@@ -334,7 +334,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   min="1"
                   max={Math.max(1, effectiveRamLimit)}
                   value={Math.min(maxRam, effectiveRamLimit)}
-                  onChange={(e) => setMaxRam(Math.max(1, parseInt(e.target.value, 10)))}
+                  onChange={(e) => { const next = Math.max(1, parseInt(e.target.value, 10)); setMaxRam(next); setMinRam(current => Math.min(current, next)); }}
                   style={{ width: '100%', accentColor: 'var(--amethyst)' }}
                 />
               </div>
