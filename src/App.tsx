@@ -510,6 +510,7 @@ export const App: React.FC = () => {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onCreate={handleCreateServer}
+        onRequestCredentials={(provider) => setCredentialsProvider(provider)}
         maxCloudRam={ociConfig?.allocatedRamGb || 24}
         initialHostService={createInitialService}
       />
