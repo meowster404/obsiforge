@@ -49,10 +49,13 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [wizardStep, setWizardStep] = useState(0);
   const [javaStatus, setJavaStatus] = useState('Java runtime will be checked for this Minecraft version during setup.');
   const [localRamLimit, setLocalRamLimit] = useState(2);
   const [localMemoryInfo, setLocalMemoryInfo] = useState<{ totalMem: number; freeMem: number; cpus: number } | null>(null);
   const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
+
+  useEffect(() => { if (isOpen) setWizardStep(0); }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || hostService !== 'local' || networkAccess !== 'tailscale') return;
@@ -230,9 +233,14 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', gap: '8px', padding: '0 16px 10px', flexShrink: 0 }}>
+            {['Provider & credentials', 'Version & Java', 'Mods & addons'].map((label, index) => (
+              <div key={label} style={{ flex: 1, padding: '7px 5px', textAlign: 'center', borderBottom: wizardStep === index ? '2px solid var(--accent)' : '2px solid var(--border)', color: wizardStep === index ? 'var(--text-primary)' : 'var(--muted-text)', fontSize: '10.5px', fontWeight: wizardStep === index ? 700 : 500 }}>{index + 1}. {label}</div>
+            ))}
+          </div>
           <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto', flex: 1 }}>
             {/* Node Name & Port */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+            <div style={{ display: wizardStep === 1 ? 'grid' : 'none', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
               <div>
                 <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
                   SERVER NODE NAME:
@@ -263,7 +271,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {/* Engine & MC Version */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: wizardStep === 1 ? 'grid' : 'none', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div>
                 <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
                   SERVER ENGINE:
@@ -312,12 +320,12 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
-            {hostService === 'local' && engine !== 'bedrock' && (
+            {wizardStep === 1 && hostService === 'local' && engine !== 'bedrock' && (
               <div className="text-muted" style={{ fontSize: '10.5px', padding: '7px 9px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>{javaStatus}</div>
             )}
 
             {/* World Seed (Auto-random if blank) */}
-            <div>
+            <div style={{ display: wizardStep === 1 ? 'block' : 'none' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                 <label style={{ fontSize: '11px', fontWeight: 700 }}>
                   WORLD SEED: <span className="text-muted" style={{ fontWeight: 400 }}>(Auto-generates random seed if left blank)</span>
@@ -342,12 +350,12 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {/* RAM Allocation based on detected host capacity */}
-            {hostService === 'local' && (
+            {wizardStep === 1 && hostService === 'local' && (
               <div style={{ padding: '9px 11px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '11px', color: 'var(--muted-text)' }}>
                 {localMemoryInfo ? `This PC: ${localMemoryInfo.totalMem} GB RAM · ${localMemoryInfo.freeMem} GB currently free · ${localMemoryInfo.cpus} CPU threads. Up to ${localRamLimit} GB is offered to the server, keeping memory reserved for Windows and other apps.` : 'Detecting this PC’s memory and CPU capacity…'}
               </div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: wizardStep === 1 ? 'grid' : 'none', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                   <label style={{ fontSize: '11px', fontWeight: 600 }}>MIN RAM (-Xms):</label>
@@ -379,7 +387,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {/* Hosting Service Selector */}
-            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+            <div style={{ display: wizardStep === 0 ? 'block' : 'none', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                 <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>
                   HOSTING SERVICE:
@@ -422,13 +430,13 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
-            {hostService === 'local' && networkAccess === 'tailscale' && (
+            {wizardStep === 0 && hostService === 'local' && networkAccess === 'tailscale' && (
               <div style={{ padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)', fontSize: '11px' }}>
                 <div>{tailscaleCreateStatus?.message || 'Checking Tailscale installation…'}</div>
                 {tailscaleCreateStatus && !tailscaleCreateStatus.installed && <code style={{ display: 'block', marginTop: '6px', overflowWrap: 'anywhere' }}>{tailscaleCreateStatus.installCommand}</code>}
               </div>
             )}
-            {hostService === 'local' && (
+            {wizardStep === 0 && hostService === 'local' && (
               <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
                 <label style={{ fontSize: '11px', fontWeight: 700, display: 'block', marginBottom: '7px' }}>OPTIONAL NETWORK ACCESS</label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
@@ -440,7 +448,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             )}
 
-            {['oci', 'aws', 'gcp', 'azure'].includes(hostService) && (
+            {wizardStep === 0 && ['oci', 'aws', 'gcp', 'azure'].includes(hostService) && (
               <div style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)' }}>
                 <div style={{ fontSize: '11px', fontWeight: 700, marginBottom: '5px' }}>PROVIDER CREDENTIALS</div>
                 <div className="text-muted" style={{ fontSize: '10.5px', marginBottom: '8px' }}>Configure and save credentials for {hostService.toUpperCase()} before continuing. They are reused for future servers.</div>
@@ -449,7 +457,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             )}
 
             {/* Server Mode Section */}
-            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
+            <div style={{ display: wizardStep === 1 ? 'block' : 'none', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                 <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)' }}>
                   SERVER MODE (DEFAULT GAMEMODE):
@@ -493,6 +501,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
 
             {/* Cracked Client Support Toggle */}
             <div style={{
+              display: wizardStep === 1 ? 'block' : 'none',
               background: 'var(--bg-input)',
               border: `1px solid ${!onlineMode ? 'var(--accent-border)' : 'var(--border)'}`,
               borderRadius: 'var(--radius-sm)',
@@ -517,7 +526,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {/* Starter Mods / Plugins for Modded & Plugin Servers */}
-            {(engine === 'fabric' || engine === 'forge' || engine === 'paper' || engine === 'purpur') && (
+            {wizardStep === 2 && (engine === 'fabric' || engine === 'forge' || engine === 'neoforge' || engine === 'paper' || engine === 'purpur') && (
               <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                   <label style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-primary)' }}>
@@ -564,7 +573,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             )}
 
             {/* Auto Download Engine Checkbox */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: wizardStep === 2 ? 'flex' : 'none', alignItems: 'center', gap: '8px' }}>
               <input
                 type="checkbox"
                 id="autoDownload"
@@ -581,12 +590,34 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
 
           {/* Sticky Footer Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '12px 16px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
-            <button type="button" className="cli-btn cli-btn-muted" onClick={onClose} disabled={isSubmitting}>
-              Cancel
+            <button type="button" className="cli-btn cli-btn-muted" onClick={wizardStep === 0 ? onClose : () => setWizardStep(step => Math.max(0, step - 1))} disabled={isSubmitting}>
+              {wizardStep === 0 ? 'Cancel' : 'Back'}
             </button>
-            <button type="submit" className="cli-btn" disabled={isSubmitting}>
-              <Download size={13} /> {isSubmitting ? 'Creating...' : 'Create Server'}
-            </button>
+            {wizardStep < 2 ? (
+              <button type="button" className="cli-btn" disabled={isSubmitting} onClick={async () => {
+                try {
+                  if (wizardStep === 0 && ['oci', 'aws', 'gcp', 'azure'].includes(hostService)) {
+                    if (hostService === 'oci') {
+                      const saved = await neonAuth.loadOciConfig();
+                      if (!saved?.tenancyOcid || !saved?.userOcid || !saved?.compartmentOcid || !saved?.fingerprint || !saved?.privateKeyPem) throw new Error('Save your OCI credentials before continuing.');
+                    } else {
+                      const auth = await window.mcServerAPI.checkCloudCredentials(hostService as 'aws' | 'gcp' | 'azure');
+                      if (!auth.success) throw new Error(auth.message);
+                    }
+                  }
+                  if (wizardStep === 0 && networkAccess === 'tailscale') {
+                    const status = await window.mcServerAPI.getTailscaleStatus();
+                    if (!status.installed) throw new Error(`Install Tailscale first: ${status.installCommand}`);
+                    if (!status.connected) throw new Error('Sign in to Tailscale before continuing.');
+                  }
+                  setWizardStep(step => Math.min(2, step + 1));
+                } catch (error: any) { notifyError(error.message || 'Please complete this step first.'); }
+              }}>Continue <span aria-hidden="true">→</span></button>
+            ) : (
+              <button type="submit" className="cli-btn" disabled={isSubmitting}>
+                <Download size={13} /> {isSubmitting ? 'Creating...' : 'Create & Install Server'}
+              </button>
+            )}
           </div>
         </form>
       </div>
