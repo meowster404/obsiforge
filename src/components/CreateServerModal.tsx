@@ -168,7 +168,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
       if (hostService === 'local' && engine !== 'bedrock') {
         const versionText = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || '1.21.4';
         const [, minor, patch = 0] = versionText.split('.').map(Number);
-        const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor >= 17 ? 17 : 8;
+        const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor === 17 ? 16 : minor >= 18 ? 17 : 8;
         setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
         let runtimes = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
         if (!runtimes.length) {
