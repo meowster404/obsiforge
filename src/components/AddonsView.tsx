@@ -146,6 +146,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
         const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
         const params: any = {
           gameId: 432,
+          classId: targetType === 'modpack' ? 4471 : targetType === 'mod' ? 6 : undefined,
           searchFilter: searchQuery.trim() || undefined,
           sortField: targetSort === 'updated' ? 3 : 2,
           sortOrder: 'desc',
@@ -168,7 +169,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           downloads: m.downloadCount || 0,
           follows: m.thumbsUpCount || 0,
           author: m.authors?.[0]?.name || 'Author',
-          project_type: 'mod',
+          project_type: targetType === 'modpack' ? 'modpack' : 'mod',
           categories: (m.categories || []).map((c: any) => c.name),
           versions: cleanVer ? [cleanVer] : [],
           latest_version: m.latestFiles?.[0]?.downloadUrl || '',
@@ -355,6 +356,11 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
       } finally {
         setResolvingDependency(false);
       }
+      return;
+    }
+
+    if (project.project_id.startsWith('cf:') && project.project_type === 'modpack') {
+      setInstallStatusMsg('CurseForge modpack archives are not supported by the current installer yet. Use the Modrinth source for .mrpack installation.');
       return;
     }
 
