@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   toggleAddon: (serverId, fileName, enable) => ipcRenderer.invoke('server:toggle-addon', serverId, fileName, enable),
   deleteAddon: (serverId, fileName) => ipcRenderer.invoke('server:delete-addon', serverId, fileName),
   installAddonFromUrl: (serverId, downloadUrl, fileName) => ipcRenderer.invoke('server:install-addon-url', serverId, downloadUrl, fileName),
+  installModrinthModpack: (serverId, downloadUrl) => ipcRenderer.invoke('server:install-modrinth-modpack', serverId, downloadUrl),
   installAddonFromFile: (serverId, sourcePath) => ipcRenderer.invoke('server:install-addon-file', serverId, sourcePath),
   inspectJar: (filePath) => ipcRenderer.invoke('server:inspect-jar', filePath),
 
