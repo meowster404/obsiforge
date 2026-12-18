@@ -340,6 +340,13 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
     if (savedCredentials.awsSecretAccessKey) env.AWS_SECRET_ACCESS_KEY = savedCredentials.awsSecretAccessKey;
     if (savedCredentials.region) env.AWS_DEFAULT_REGION = savedCredentials.region;
   }
+  if (provider === 'gcp') {
+    if (!savedCredentials.gcpProjectId) return { success: false, message: 'Enter and save your GCP Project ID before continuing.' };
+    env.CLOUDSDK_CORE_PROJECT = savedCredentials.gcpProjectId;
+  }
+  if (provider === 'azure' && !savedCredentials.azureResourceGroup) {
+    return { success: false, message: 'Enter and save an Azure Resource Group before continuing.' };
+  }
   const result = spawnSync(check.command, check.args, {
     encoding: 'utf8', timeout: 12000, windowsHide: true,
     shell: process.platform === 'win32', env
