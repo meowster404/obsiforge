@@ -250,7 +250,13 @@ export const App: React.FC = () => {
     }
     const startResult = await window.mcServerAPI.startServer(created.id);
     if (!startResult.success) notifyError(startResult.message || 'Server was created, but automatic startup failed. You can start it from the server dashboard.');
-    else notifySuccess(`${created.name} is installed and starting.`);
+    else {
+      notifySuccess(`${created.name} is installed and starting.`);
+      if (created.networkAccess === 'playit') {
+        const tunnel = await window.mcServerAPI.startPlayitTunnel();
+        if (!tunnel.success) notifyError(tunnel.message || 'Server started, but Playit tunnel could not be started.');
+      }
+    }
   };
 
   const handleDeleteServer = async (serverId: string) => {
