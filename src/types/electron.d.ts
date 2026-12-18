@@ -145,6 +145,7 @@ export interface McServerAPI {
   toggleAddon: (serverId: string, fileName: string, enable: boolean) => Promise<boolean>;
   deleteAddon: (serverId: string, fileName: string) => Promise<boolean>;
   installAddonFromUrl: (serverId: string, downloadUrl: string, fileName: string) => Promise<{ success: boolean; fileName: string }>;
+  installModrinthModpack: (serverId: string, downloadUrl: string) => Promise<{ success: boolean; installedFiles?: number; name?: string; message?: string }>;
   installAddonFromFile: (serverId: string, sourcePath: string) => Promise<{ success: boolean; fileName: string }>;
   inspectJar: (filePath: string) => Promise<{ type: string; id: string; name: string; version?: string; requiredDeps: string[] } | null>;
 
