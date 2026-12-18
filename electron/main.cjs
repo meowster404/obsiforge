@@ -1510,6 +1510,9 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
     const server = cfg.servers.find(item => item.id === safeId);
     if (!server) throw new Error('Server not found.');
     const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+    const stagingDir = resolveSafePath(SERVERS_DIR, `${safeId}-modpack-staging`);
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    fs.mkdirSync(stagingDir, { recursive: true });
     const response = await axios.get(downloadUrl, { responseType: 'arraybuffer', timeout: 120000, maxContentLength: 1024 * 1024 * 1024 });
     const archive = new AdmZip(Buffer.from(response.data));
     const indexEntry = archive.getEntry('modrinth.index.json');
@@ -1533,6 +1536,8 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
     }
     const serverFiles = manifest.files.filter(file => file.env?.server !== 'unsupported');
     let completed = 0;
+    let downloadedBytes = 0;
+    const totalBytes = serverFiles.reduce((sum, file) => sum + (Number(file.fileSize) || 0), 0);
     for (const file of serverFiles) {
       if (!file.path || path.isAbsolute(file.path) || file.path.split(/[\\/]/).includes('..')) throw new Error('Modpack contains an unsafe file path.');
       const fileUrl = (file.downloads || []).find(url => /^https:\/\//i.test(url));
@@ -1540,15 +1545,17 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
         if (file.env?.server === 'required') throw new Error(`Required modpack file has no download URL: ${file.path}`);
         continue;
       }
-      const target = resolveSafePath(serverDir, file.path);
+      const target = resolveSafePath(stagingDir, file.path);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const downloaded = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 90000 });
-      fs.writeFileSync(target, Buffer.from(downloaded.data));
+      const fileBuffer = Buffer.from(downloaded.data);
+      fs.writeFileSync(target, fileBuffer);
+      downloadedBytes += fileBuffer.length;
       completed++;
       mainWindow?.webContents.send('download:progress', {
         status: 'downloading', engine: 'Modpack', mcVersion: server.mcVersion,
-        jarName: path.basename(file.path), downloadedBytes: completed,
-        totalBytes: serverFiles.length, percent: Math.round((completed / Math.max(1, serverFiles.length)) * 100)
+        jarName: path.basename(file.path), downloadedBytes,
+        totalBytes: totalBytes || serverFiles.length, percent: totalBytes ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : Math.round((completed / Math.max(1, serverFiles.length)) * 100)
       });
     }
     const hasServerOverrides = archive.getEntries().some(entry => entry.entryName.startsWith('server-overrides/'));
@@ -1557,17 +1564,23 @@ ipcMain.handle('server:install-modrinth-modpack', async (_e, serverId, downloadU
       if (entry.isDirectory || !entry.entryName.startsWith(overridePrefix)) continue;
       const relative = entry.entryName.slice(overridePrefix.length);
       if (!relative || relative.split(/[\\/]/).includes('..') || path.isAbsolute(relative)) throw new Error('Modpack contains an unsafe override path.');
-      const target = resolveSafePath(serverDir, relative);
+      const target = resolveSafePath(stagingDir, relative);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, entry.getData());
     }
+    fs.cpSync(stagingDir, serverDir, { recursive: true, force: true });
+    fs.rmSync(stagingDir, { recursive: true, force: true });
     mainWindow?.webContents.send('download:progress', {
       status: 'completed', engine: 'Modpack', mcVersion: server.mcVersion,
-      jarName: manifest.name || 'Modrinth modpack', downloadedBytes: completed,
-      totalBytes: serverFiles.length, percent: 100
+      jarName: manifest.name || 'Modrinth modpack', downloadedBytes,
+      totalBytes: totalBytes || downloadedBytes, percent: 100
     });
     return { success: true, installedFiles: completed, name: manifest.name || 'Modrinth modpack' };
   } catch (err) {
+    try {
+      const failedId = sanitizeId(serverId);
+      fs.rmSync(resolveSafePath(SERVERS_DIR, `${failedId}-modpack-staging`), { recursive: true, force: true });
+    } catch {}
     mainWindow?.webContents.send('download:progress', { status: 'error', engine: 'Modpack', error: err.message });
     return { success: false, message: err.message };
   }
