@@ -13,7 +13,8 @@ export interface ServerConfig {
   onlineMode: boolean;
   gamemode?: 'survival' | 'creative' | 'adventure' | 'spectator';
   hardcore?: boolean;
-  hostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale';
+  hostService?: 'local' | 'oci' | 'aws' | 'gcp' | 'azure' | 'aternos' | 'tailscale'; // tailscale retained for legacy server records
+  networkAccess?: 'none' | 'tailscale' | 'playit';
   hostRegion?: string;
   autoRestart: boolean;
   autoBackupInterval?: 'off' | '2h' | '6h' | '24h';
