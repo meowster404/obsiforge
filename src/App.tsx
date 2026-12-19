@@ -101,7 +101,7 @@ export const App: React.FC = () => {
           if (updated && window.mcServerAPI?.updateDiscordRpc) {
             window.mcServerAPI.updateDiscordRpc({
               active: status === 'running',
-              details: `ObsiForge v2.1.1b // ${updated.name}`,
+              details: `ObsiForge v2.1.2b // ${updated.name}`,
               state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
             }).catch(() => { });
           }
@@ -120,6 +120,7 @@ export const App: React.FC = () => {
           jarName: data.jarName || 'server.jar',
           downloadedBytes: data.downloadedBytes || 0,
           totalBytes: data.totalBytes || 0,
+          speedMBps: data.speedMBps,
           percent: data.percent !== undefined ? data.percent : (data.status === 'completed' ? 100 : 50),
           error: data.error
         });

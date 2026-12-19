@@ -209,6 +209,23 @@ async function resolveRequiredJavaMajor(engine, mcVersion) {
   return fallback;
 }
 
+function createSpeedTracker() {
+  let lastTime = Date.now();
+  let lastBytes = 0;
+  let lastSpeed = 0;
+  return (totalLoaded) => {
+    const now = Date.now();
+    const dt = (now - lastTime) / 1000;
+    if (dt >= 0.25) {
+      const deltaBytes = Math.max(0, totalLoaded - lastBytes);
+      lastSpeed = Number(((deltaBytes / (1024 * 1024)) / dt).toFixed(2));
+      lastTime = now;
+      lastBytes = totalLoaded;
+    }
+    return lastSpeed;
+  };
+}
+
 // Streamed multi-connection downloader (4 concurrent Range threads when supported, single-stream fallback).
 // Streams directly to disk so large JDK/JAR downloads never spike Node/Electron RAM.
 async function downloadFileFast(url, targetPath, options = {}) {
@@ -237,6 +254,8 @@ async function downloadFileFast(url, targetPath, options = {}) {
     const chunkSize = Math.ceil(totalBytes / concurrency);
     let downloadedBytes = 0;
     let lastPercent = -1;
+    let lastEmitAt = 0;
+    const getSpeedMBps = createSpeedTracker();
 
     const tasks = Array.from({ length: concurrency }, (_, idx) => {
       const start = idx * chunkSize;
@@ -258,10 +277,12 @@ async function downloadFileFast(url, targetPath, options = {}) {
             downloadedBytes += chunk.length;
             offset += chunk.length;
             if (onProgress) {
+              const now = Date.now();
               const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
-              if (percent !== lastPercent) {
+              if (percent !== lastPercent || now - lastEmitAt >= 300) {
                 lastPercent = percent;
-                onProgress(downloadedBytes, totalBytes, percent);
+                lastEmitAt = now;
+                onProgress(downloadedBytes, totalBytes, percent, getSpeedMBps(downloadedBytes));
               }
             }
           });
@@ -297,6 +318,8 @@ async function downloadFileFast(url, targetPath, options = {}) {
   let loaded = 0;
   let lastPercent = -1;
   let lastBytesReport = 0;
+  let lastEmitAt = 0;
+  const getSpeedMBps = createSpeedTracker();
 
   try {
     await new Promise((resolve, reject) => {
@@ -304,15 +327,18 @@ async function downloadFileFast(url, targetPath, options = {}) {
       res.data.on('data', (chunk) => {
         loaded += chunk.length;
         if (onProgress) {
+          const now = Date.now();
           if (len > 0) {
             const percent = Math.min(99, Math.round((loaded / len) * 100));
-            if (percent !== lastPercent) {
+            if (percent !== lastPercent || now - lastEmitAt >= 300) {
               lastPercent = percent;
-              onProgress(loaded, len, percent);
+              lastEmitAt = now;
+              onProgress(loaded, len, percent, getSpeedMBps(loaded));
             }
-          } else if (loaded - lastBytesReport >= 1024 * 1024) {
+          } else if (loaded - lastBytesReport >= 512 * 1024 || now - lastEmitAt >= 300) {
             lastBytesReport = loaded;
-            onProgress(loaded, 0, -1);
+            lastEmitAt = now;
+            onProgress(loaded, 0, -1, getSpeedMBps(loaded));
           }
         }
       });
@@ -420,8 +446,8 @@ async function installPortableJava(majorVersion = 21, options = {}) {
       await downloadFileFast(apiUrl, cachedArchive, {
         signal,
         concurrency: 4,
-        onProgress: (downloadedBytes, totalBytes, percent) => {
-          emitProgress('downloading', { downloadedBytes, totalBytes, percent });
+        onProgress: (downloadedBytes, totalBytes, percent, speedMBps) => {
+          emitProgress('downloading', { downloadedBytes, totalBytes, percent, speedMBps });
         }
       });
     } else {
@@ -948,15 +974,20 @@ ipcMain.handle('system:download-and-install-update', async (_e, downloadUrl) => 
 
     const totalLength = parseInt(response.headers['content-length'] || '0', 10);
     let downloadedLength = 0;
+    let lastEmitAt = 0;
+    const getSpeedMBps = createSpeedTracker();
 
     response.data.on('data', (chunk) => {
       downloadedLength += chunk.length;
-      if (mainWindow && !mainWindow.isDestroyed()) {
+      const now = Date.now();
+      if (mainWindow && !mainWindow.isDestroyed() && (now - lastEmitAt >= 250 || downloadedLength === totalLength)) {
+        lastEmitAt = now;
         const percent = totalLength > 0 ? Math.round((downloadedLength / totalLength) * 100) : 0;
         mainWindow.webContents.send('update:download-progress', {
           percent,
           transferredMb: (downloadedLength / (1024 * 1024)).toFixed(1),
           totalMb: totalLength > 0 ? (totalLength / (1024 * 1024)).toFixed(1) : 'Unknown',
+          speedMBps: getSpeedMBps(downloadedLength),
           status: 'downloading'
         });
       }
@@ -1411,7 +1442,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
         await downloadFileFast(installerUrl, installerPath, {
           signal,
           concurrency: 4,
-          onProgress: (downloadedBytes, totalBytes, percent) => {
+          onProgress: (downloadedBytes, totalBytes, percent, speedMBps) => {
             mainWindow?.webContents.send('download:progress', {
               status: 'downloading',
               engine,
@@ -1419,7 +1450,8 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
               jarName: `${engine}-installer.jar`,
               downloadedBytes,
               totalBytes,
-              percent
+              percent,
+              speedMBps
             });
           }
         });
@@ -1461,7 +1493,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.1b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.2b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -1488,7 +1520,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     await downloadFileFast(downloadUrl, targetPath, {
       signal,
       concurrency: 4,
-      onProgress: (downloadedBytes, totalBytes, percent) => {
+      onProgress: (downloadedBytes, totalBytes, percent, speedMBps) => {
         mainWindow?.webContents.send('download:progress', {
           status: 'downloading',
           engine,
@@ -1496,7 +1528,8 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
           jarName,
           downloadedBytes,
           totalBytes,
-          percent
+          percent,
+          speedMBps
         });
       }
     });
@@ -1751,6 +1784,15 @@ async function startServerProcess(serverId, options = {}) {
       preservedArgs.push('-Dio.netty.transport.noNative=true');
     }
     fs.writeFileSync(argsPath, preservedArgs.join('\n') + '\n', 'utf8');
+
+    // Forge/NeoForge generate run.bat with a trailing "pause" which hangs waiting for "Press any key to continue..."
+    if (os.platform() === 'win32' && launchFile.toLowerCase().endsWith('.bat') && fs.existsSync(launchPath)) {
+      const batRaw = fs.readFileSync(launchPath, 'utf8');
+      const cleanedBat = batRaw.replace(/^\s*pause\b.*$/gim, 'rem pause removed by ObsiForge');
+      if (cleanedBat !== batRaw) {
+        fs.writeFileSync(launchPath, cleanedBat, 'utf8');
+      }
+    }
   }
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
   let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
@@ -2073,7 +2115,7 @@ ipcMain.handle('server:kill', async (_e, serverId) => {
 ipcMain.handle('server:send-command', async (_e, serverId, command) => {
   const safeId = sanitizeId(serverId);
   const session = activeSessions.get(safeId);
-  if (!session || !session.process || session.status !== 'running') {
+  if (!session || !session.process || session.process.killed || !['running', 'starting'].includes(session.status)) {
     return { success: false, message: 'Server is not running' };
   }
   const cleanCmd = sanitizeStdinCommand(command.startsWith('/') ? command.slice(1) : command);
@@ -2522,14 +2564,21 @@ ipcMain.handle('server:install-addon-url', async (_e, serverId, downloadUrl, fil
   });
   const totalBytes = Number(response.headers['content-length']) || 0;
   let downloadedBytes = 0;
+  let lastEmitAt = 0;
+  const getSpeedMBps = createSpeedTracker();
   const writer = fs.createWriteStream(targetPath);
   response.data.on('data', chunk => {
     downloadedBytes += chunk.length;
-    mainWindow?.webContents.send('download:progress', {
-      status: 'downloading', engine: 'Addon', mcVersion: server.mcVersion,
-      jarName: safeFileName, downloadedBytes, totalBytes,
-      percent: totalBytes ? Math.min(99, Math.round(downloadedBytes / totalBytes * 100)) : 0
-    });
+    const now = Date.now();
+    if (now - lastEmitAt >= 200 || (totalBytes > 0 && downloadedBytes >= totalBytes)) {
+      lastEmitAt = now;
+      mainWindow?.webContents.send('download:progress', {
+        status: 'downloading', engine: 'Addon', mcVersion: server.mcVersion,
+        jarName: safeFileName, downloadedBytes, totalBytes,
+        speedMBps: getSpeedMBps(downloadedBytes),
+        percent: totalBytes ? Math.min(99, Math.round(downloadedBytes / totalBytes * 100)) : 0
+      });
+    }
   });
   response.data.on('error', err => writer.destroy(err));
   response.data.pipe(writer);
@@ -3193,7 +3242,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.1b',
+              details: payload.details || 'ObsiForge v2.1.2b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },

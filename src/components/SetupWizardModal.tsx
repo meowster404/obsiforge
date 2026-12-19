@@ -59,7 +59,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 ObsiForge Setup &amp; Runtime Installer
               </div>
               <div style={{ fontSize: '11px', color: 'var(--muted-text)' }}>
-                v2.1.1b · Step {step} of 3
+                v2.1.2b · Step {step} of 3
               </div>
             </div>
           </div>
@@ -150,7 +150,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
           {step === 3 && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '10px', padding: '10px 0' }}>
               <CheckCircle2 size={36} color="var(--primary)" />
-              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>ObsiForge v2.1.1b is Ready</h3>
+              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>ObsiForge v2.1.2b is Ready</h3>
               <p className="text-muted" style={{ fontSize: '12px', maxWidth: '420px' }}>
                 Your runtime and control plane are ready. Launch your first Minecraft server node now.
               </p>

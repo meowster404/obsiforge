@@ -22,8 +22,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     percent: number;
     transferredMb: string;
     totalMb: string;
+    speedMBps?: number;
     status?: string;
-  }>({ percent: 0, transferredMb: '0', totalMb: '0', status: 'idle' });
+  }>({ percent: 0, transferredMb: '0', totalMb: '0', speedMBps: 0, status: 'idle' });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -256,7 +257,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--muted-text)' }}>
                     <span>Progress: {downloadProgress.transferredMb} MB / {downloadProgress.totalMb} MB</span>
-                    <span>Direct In-App Upgrade (Overwrites old version cleanly)</span>
+                    <span>
+                      {typeof downloadProgress.speedMBps === 'number' && downloadProgress.speedMBps > 0
+                        ? `${downloadProgress.speedMBps.toFixed(2)} MB/s`
+                        : 'Direct In-App Upgrade'}
+                    </span>
                   </div>
                 </div>
               ) : (

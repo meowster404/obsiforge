@@ -110,35 +110,47 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [ build-windows, build-macos ]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract package.json version & check tag
+        id: pkg_version
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG_NAME="v${PKG_VERSION}"
+          echo "version=${PKG_VERSION}" >> $GITHUB_OUTPUT
+          echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
+          if git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            echo "tag_exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "tag_exists=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: Download Windows Artifacts
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || steps.pkg_version.outputs.tag_exists == 'false'
         uses: actions/download-artifact@v4
         with:
           name: ObsiForge-Windows-Installer
           path: release
 
       - name: Download macOS Artifacts
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || steps.pkg_version.outputs.tag_exists == 'false'
         uses: actions/download-artifact@v4
         with:
           name: ObsiForge-macOS-Installer
           path: release
 
-      - name: Extract package.json version
-        id: pkg_version
-        run: |
-          PKG_VERSION=$(node -p "require('./package.json').version")
-          echo "version=${PKG_VERSION}" >> $GITHUB_OUTPUT
-
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || steps.pkg_version.outputs.tag_exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.pkg_version.outputs.version) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.pkg_version.outputs.tag }}
           name: ObsiForge v${{ steps.pkg_version.outputs.version }} [Beta]
           files: |
             release/*.exe

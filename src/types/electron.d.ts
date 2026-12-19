@@ -200,7 +200,7 @@ export interface McServerAPI {
   onTunnelLog: (callback: (data: string) => void) => () => void;
   onDownloadProgress: (callback: (data: any) => void) => () => void;
   downloadAndInstallUpdate: (url: string) => Promise<{ success: boolean; error?: string }>;
-  onUpdateDownloadProgress: (callback: (data: { percent: number; transferredMb: string; totalMb: string; status?: string }) => void) => () => void;
+  onUpdateDownloadProgress: (callback: (data: { percent: number; transferredMb: string; totalMb: string; speedMBps?: number; status?: string }) => void) => () => void;
 }
 
 declare global {

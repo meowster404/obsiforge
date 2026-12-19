@@ -9,6 +9,7 @@ export interface DownloadProgressState {
   jarName?: string;
   downloadedBytes?: number;
   totalBytes?: number;
+  speedMBps?: number;
   percent: number;
   error?: string;
 }
@@ -22,7 +23,7 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
   state,
   onClose
 }) => {
-  const { isOpen, status, engine, mcVersion, jarName, downloadedBytes = 0, totalBytes = 0, percent, error } = state;
+  const { isOpen, status, engine, mcVersion, jarName, downloadedBytes = 0, totalBytes = 0, speedMBps, percent, error } = state;
   const [copiedError, setCopiedError] = useState(false);
 
   const handleCopyError = async () => {
@@ -160,7 +161,7 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
                     : 'Awaiting first chunk...'}
               </span>
               <span>
-                {status === 'downloading' && 'LIVE HTTP/2 STREAM'}
+                {status === 'downloading' && (typeof speedMBps === 'number' && speedMBps > 0 ? `${speedMBps.toFixed(2)} MB/s` : 'STREAMING...')}
                 {status === 'completed' && 'READY TO INITIATE'}
               </span>
             </div>

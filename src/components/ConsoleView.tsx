@@ -334,7 +334,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           type="submit"
           className="cli-btn"
           style={{ fontWeight: 700 }}
-          disabled={!server || server.status !== 'running'}
+          disabled={!server || !['running', 'starting'].includes(server.status || '')}
         >
           <Send size={13} /> Execute
         </button>
