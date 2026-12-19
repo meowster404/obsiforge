@@ -65,9 +65,13 @@ export const App: React.FC = () => {
   // Initial Load
   useEffect(() => {
     if (window.mcServerAPI) {
-      window.mcServerAPI.getServers().then(list => {
+      window.mcServerAPI.getServers().then(async (list) => {
         setServers(list);
-        neonAuth.syncServersToCloud(list).catch(() => {});
+        // Never overwrite a non-empty cloud registry with an empty local list on a fresh install
+        const remote = await neonAuth.loadServersFromCloud().catch(() => null);
+        if (list.length > 0 || !remote || remote.length === 0) {
+          neonAuth.syncServersToCloud(list).catch(() => { });
+        }
       }).catch(e => console.error('Error fetching servers:', e));
     }
 
@@ -87,7 +91,7 @@ export const App: React.FC = () => {
 
       // Event Listeners
       const unsubLog = window.mcServerAPI.onServerLog((logData) => {
-        setLogs(prev => [...prev.slice(-800), logData]);
+        setLogs(prev => [...prev.slice(-400), logData]);
       });
 
       const unsubStatus = window.mcServerAPI.onServerStatusChanged(({ serverId, status }) => {
@@ -97,15 +101,15 @@ export const App: React.FC = () => {
           if (updated && window.mcServerAPI?.updateDiscordRpc) {
             window.mcServerAPI.updateDiscordRpc({
               active: status === 'running',
-              details: `ObsiForge v2.1.0b // ${updated.name}`,
+              details: `ObsiForge v2.1.1b // ${updated.name}`,
               state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
-            }).catch(() => {});
+            }).catch(() => { });
           }
           return updated;
         });
       });
 
-      const unsubStats = window.mcServerAPI.onResourceStats(() => {});
+      const unsubStats = window.mcServerAPI.onResourceStats(() => { });
 
       const unsubDownload = window.mcServerAPI.onDownloadProgress((data) => {
         setDownloadState({
@@ -160,7 +164,7 @@ export const App: React.FC = () => {
           setLogs(buffered);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -223,14 +227,25 @@ export const App: React.FC = () => {
 
   const handleCreateServer = async (config: any) => {
     const starterMods: string[] = Array.isArray(config.starterMods) ? config.starterMods : [];
-    const created = await window.mcServerAPI.createServer(config);
+    const isLocalHost = !config.hostService || config.hostService === 'local' || config.hostService === 'tailscale';
+    const created = await window.mcServerAPI.createServer({
+      ...config,
+      downloadEngine: isLocalHost ? config.downloadEngine : false
+    });
     setServers(prev => {
       const updated = [...prev, created];
-      neonAuth.syncServersToCloud(updated).catch(() => {});
+      neonAuth.syncServersToCloud(updated).catch(() => { });
       return updated;
     });
     setCurrentServer(created);
     setIsManagingServer(true);
+
+    if (!isLocalHost) {
+      setActiveTab('cloud');
+      notifySuccess(`${created.name} registered for ${String(config.hostService).toUpperCase()}. Complete provisioning in Cloud & Network (no local server process was started).`);
+      return;
+    }
+
     setActiveTab('config');
 
     if (config.modpackUrl && window.mcServerAPI?.installModrinthModpack) {
@@ -358,7 +373,7 @@ export const App: React.FC = () => {
     }
     setServers(prev => {
       const updated = prev.filter(s => s.id !== serverId);
-      neonAuth.syncServersToCloud(updated).catch(() => {});
+      neonAuth.syncServersToCloud(updated).catch(() => { });
       return updated;
     });
     if (currentServer?.id === serverId) {
@@ -371,10 +386,16 @@ export const App: React.FC = () => {
     if (!currentServer) return;
     const res = await window.mcServerAPI.updateServer(currentServer.id, updated);
     if (res) {
-      setCurrentServer(res);
+      const merged: ServerConfig = {
+        ...currentServer,
+        ...res,
+        status: currentServer.status,
+        serverDir: currentServer.serverDir || res.serverDir
+      };
+      setCurrentServer(merged);
       setServers(prev => {
-        const next = prev.map(s => s.id === res.id ? res : s);
-        neonAuth.syncServersToCloud(next).catch(() => {});
+        const next = prev.map(s => s.id === merged.id ? { ...s, ...merged, status: s.status } : s);
+        neonAuth.syncServersToCloud(next).catch(() => { });
         return next;
       });
     }
@@ -414,7 +435,7 @@ export const App: React.FC = () => {
             neonAuth.loadOciConfig().then(cfg => { if (cfg) setOciConfig(cfg); });
           }}
         />
-    </div>
+      </div>
     );
   }
 
@@ -513,87 +534,87 @@ export const App: React.FC = () => {
                 </button>
               );
             })}
-    </div>
+          </div>
         )}
 
         {/* Main Content Workspace Panes */}
         <main style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative', background: 'var(--bg-main)' }}>
-        {!isManagingServer || !currentServer ? (
-          <ServersHubView
-            servers={servers}
-            ociConfig={ociConfig}
-            onSelectServer={(s) => {
-              setCurrentServer(s);
-              setIsManagingServer(true);
-              setActiveTab('config');
-            }}
-            onOpenCreateModal={() => { setCreateInitialService('local'); setIsCreateModalOpen(true); }}
-            onStartServer={async (id) => {
-              try {
-                const res = await window.mcServerAPI.startServer(id);
-                if (!res.success) notifyError(res.message || 'Failed to start server.');
-              } catch (err: any) {
-                notifyError(err.message || 'Failed to start server.');
-              }
-            }}
-            onStopServer={async (id) => {
-              await window.mcServerAPI.stopServer(id);
-            }}
-            onDeleteServer={handleDeleteServer}
-            onOpenServiceSetup={(svc) => {
-              setCredentialsProvider(svc);
-            }}
-          />
-        ) : (
-          <>
-            {activeTab === 'addons' && (
-              <AddonsView server={currentServer} />
-            )}
+          {!isManagingServer || !currentServer ? (
+            <ServersHubView
+              servers={servers}
+              ociConfig={ociConfig}
+              onSelectServer={(s) => {
+                setCurrentServer(s);
+                setIsManagingServer(true);
+                setActiveTab('config');
+              }}
+              onOpenCreateModal={() => { setCreateInitialService('local'); setIsCreateModalOpen(true); }}
+              onStartServer={async (id) => {
+                try {
+                  const res = await window.mcServerAPI.startServer(id);
+                  if (!res.success) notifyError(res.message || 'Failed to start server.');
+                } catch (err: any) {
+                  notifyError(err.message || 'Failed to start server.');
+                }
+              }}
+              onStopServer={async (id) => {
+                await window.mcServerAPI.stopServer(id);
+              }}
+              onDeleteServer={handleDeleteServer}
+              onOpenServiceSetup={(svc) => {
+                setCredentialsProvider(svc);
+              }}
+            />
+          ) : (
+            <>
+              {activeTab === 'addons' && (
+                <AddonsView server={currentServer} />
+              )}
 
-            {activeTab === 'players' && (
-              <PlayersView
-                server={currentServer}
-                onSendCommand={handleSendCommand}
-              />
-            )}
+              {activeTab === 'players' && (
+                <PlayersView
+                  server={currentServer}
+                  onSendCommand={handleSendCommand}
+                />
+              )}
 
-            {activeTab === 'config' && (
-              <ConfigView
-                server={currentServer}
-                logs={logs}
-                onSendCommand={handleSendCommand}
-                onClearLogs={() => setLogs([])}
-                onUpdateServerConfig={handleUpdateServerConfig}
-                onDeleteServer={handleDeleteServer}
-              />
-            )}
+              {activeTab === 'config' && (
+                <ConfigView
+                  server={currentServer}
+                  logs={logs}
+                  onSendCommand={handleSendCommand}
+                  onClearLogs={() => setLogs([])}
+                  onUpdateServerConfig={handleUpdateServerConfig}
+                  onDeleteServer={handleDeleteServer}
+                />
+              )}
 
-            {activeTab === 'backups' && (
-              <BackupsView
-                server={currentServer}
-                googleDrivePath={appPrefs.googleDrivePath}
-                googleDriveWebhook={appPrefs.googleDriveWebhook}
-              />
-            )}
+              {activeTab === 'backups' && (
+                <BackupsView
+                  server={currentServer}
+                  googleDrivePath={appPrefs.googleDrivePath}
+                  googleDriveWebhook={appPrefs.googleDriveWebhook}
+                />
+              )}
 
-            {activeTab === 'cloud' && (
-              <CloudNetworkView
-                server={currentServer}
-                onConfigUpdated={(cfg) => setOciConfig(cfg)}
-                onServerUpdated={handleUpdateServerConfig}
-              />
-            )}
+              {activeTab === 'cloud' && (
+                <CloudNetworkView
+                  server={currentServer}
+                  onConfigUpdated={(cfg) => setOciConfig(cfg)}
+                  onServerUpdated={handleUpdateServerConfig}
+                />
+              )}
 
-            {activeTab === 'watchdog' && (
-              <WatchdogView
-                server={currentServer}
-                onUpdateServerConfig={handleUpdateServerConfig}
-              />
-            )}
-          </>
-        )}
-      </main>
-    </div>
+              {activeTab === 'watchdog' && (
+                <WatchdogView
+                  server={currentServer}
+                  onUpdateServerConfig={handleUpdateServerConfig}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
 
       {/* Server Creation Modal */}
       <CreateServerModal
@@ -709,10 +730,10 @@ export const App: React.FC = () => {
             >
               Dismiss
             </button>
-    </div>
+          </div>
           <div className="text-muted" style={{ fontSize: '12px' }}>
             Installs silently in the background and relaunches automatically.
-    </div>
+          </div>
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
             <button type="button" className="cli-btn cli-btn-muted" style={{ padding: '5px 10px', fontSize: '11.5px' }} onClick={() => setIsUpdateModalOpen(true)}>
               Release Notes
@@ -731,8 +752,8 @@ export const App: React.FC = () => {
             >
               Update &amp; Restart
             </button>
-    </div>
-    </div>
+          </div>
+        </div>
       )}
       {/* Custom Confirm / Prompt Dialog */}
       <CustomDialogModal />

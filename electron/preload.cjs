@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mcServerAPI', {
   // System
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
+  checkPort: (port, excludeServerId) => ipcRenderer.invoke('system:check-port', port, excludeServerId),
   getTailscaleStatus: () => ipcRenderer.invoke('system:get-tailscale-status'),
   getStorageLocation: () => ipcRenderer.invoke('storage:get-location'),
   chooseStorageLocation: () => ipcRenderer.invoke('storage:choose-location'),
@@ -14,6 +15,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   // Servers Management
   getServers: () => ipcRenderer.invoke('servers:get-all'),
   createServer: (serverConfig) => ipcRenderer.invoke('servers:create', serverConfig),
+  cancelServerCreation: () => ipcRenderer.invoke('servers:cancel-create'),
   updateServer: (serverId, data) => ipcRenderer.invoke('servers:update', serverId, data),
   deleteServer: (serverId) => ipcRenderer.invoke('servers:delete', serverId),
   updateServerMcVersion: (serverId, targetMcVersion) => ipcRenderer.invoke('server:update-mc-version', serverId, targetMcVersion),

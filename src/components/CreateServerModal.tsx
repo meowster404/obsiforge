@@ -76,6 +76,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [javaStatus, setJavaStatus] = useState('Java runtime will be checked for this Minecraft version during setup.');
   const [localRamLimit, setLocalRamLimit] = useState(2);
   const [localMemoryInfo, setLocalMemoryInfo] = useState<{ totalMem: number; freeMem: number; cpus: number } | null>(null);
+  const [portStatus, setPortStatus] = useState<{ available: boolean; inUseByProcess: boolean; conflictServerName: string | null; reason: string; suggestedPort: number } | null>(null);
   const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
 
   useEffect(() => { if (isOpen) setWizardStep(0); }, [isOpen]);
@@ -102,14 +103,30 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
     window.mcServerAPI.getSystemInfo().then(info => {
       if (cancelled) return;
       setLocalMemoryInfo({ totalMem: info.totalMem, freeMem: info.freeMem, cpus: info.cpus });
-      // Leave memory for Windows, ObsiForge, Java overhead and background apps.
-      const safeCap = Math.max(1, Math.min(info.totalMem - 2, info.freeMem - 1));
-      setLocalRamLimit(safeCap);
-      setMaxRam(current => Math.min(Math.max(1, current), safeCap));
-      setMinRam(current => Math.min(current, Math.max(1, safeCap)));
+      const totalCap = Math.max(2, info.totalMem);
+      setLocalRamLimit(totalCap);
+      setMaxRam(current => Math.min(Math.max(2, current), totalCap));
+      setMinRam(current => Math.min(current, Math.max(1, totalCap)));
     }).catch(error => console.warn('Unable to inspect local memory:', error));
     return () => { cancelled = true; };
   }, [isOpen, hostService]);
+
+  useEffect(() => {
+    if (!isOpen || hostService !== 'local' || !window.mcServerAPI?.checkPort) {
+      setPortStatus(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      window.mcServerAPI.checkPort(port).then((res) => {
+        if (!cancelled) setPortStatus(res);
+      }).catch(() => {});
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, hostService, port]);
 
   const handleGenerateRandomSeed = () => {
     const sign = Math.random() > 0.5 ? '' : '-';
@@ -201,6 +218,9 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         const status = await window.mcServerAPI.getTailscaleStatus();
         if (!status.installed) throw new Error(`Install Tailscale first: ${status.installCommand}`);
         if (!status.connected) throw new Error('Sign in to Tailscale before continuing.');
+      }
+      if (wizardStep === 1 && hostService === 'local' && portStatus && !portStatus.available) {
+        throw new Error(`${portStatus.reason} Switch to port ${portStatus.suggestedPort} before continuing.`);
       }
       setWizardStep(step => Math.min(2, step + 1));
     } catch (error: any) {
@@ -329,7 +349,11 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   required
                 />
                 <span className="text-muted" style={{ fontSize: '10px', marginTop: '4px', display: 'block' }}>
-                  Join Address: <strong className="text-cyan">{(name || 'node').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'node'}.[code].obsiforge.ply.gg</strong>
+                  Join Address: <strong className="text-cyan">
+                    {hostService === 'local' && networkAccess !== 'playit'
+                      ? `localhost:${port}`
+                      : `${(name || 'node').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'node'}.obsiforge.ply.gg`}
+                  </strong>
                 </span>
               </div>
               <div>
@@ -340,9 +364,22 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   type="number"
                   className="cli-input"
                   value={port}
-                  onChange={(e) => setPort(parseInt(e.target.value, 10))}
-                  required
+                  onChange={(e) => setPort(parseInt(e.target.value, 10) || 25565)}
+                  min={1024}
+                  max={65535}
                 />
+                {hostService === 'local' && portStatus && !portStatus.available && (
+                  <div style={{ marginTop: '4px', fontSize: '10.5px', color: 'var(--error)' }}>
+                    {portStatus.reason}{' '}
+                    <button
+                      type="button"
+                      onClick={() => setPort(portStatus.suggestedPort)}
+                      style={{ background: 'none', border: 'none', color: 'var(--accent-light)', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '10.5px' }}
+                    >
+                      Use {portStatus.suggestedPort}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -429,11 +466,41 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {/* RAM Allocation based on detected host capacity */}
-            {wizardStep === 1 && hostService === 'local' && (
-              <div style={{ padding: '9px 11px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '11px', color: 'var(--muted-text)' }}>
-                {localMemoryInfo ? `This PC: ${localMemoryInfo.totalMem} GB RAM · ${localMemoryInfo.freeMem} GB currently free · ${localMemoryInfo.cpus} CPU threads. Up to ${localRamLimit} GB is offered to the server, keeping memory reserved for Windows and other apps.` : 'Detecting this PC’s memory and CPU capacity…'}
-              </div>
-            )}
+            {wizardStep === 1 && hostService === 'local' && (() => {
+              const recommendedMax = localMemoryInfo
+                ? Math.max(2, Math.min(localRamLimit, Math.floor(localMemoryInfo.totalMem * 0.5)))
+                : 4;
+              const recommendedMin = Math.max(1, Math.min(2, recommendedMax));
+              return (
+                <div style={{ padding: '10px 12px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '11px', color: 'var(--muted-text)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    {localMemoryInfo ? (
+                      <>
+                        <div>
+                          <strong style={{ color: 'var(--text-primary)' }}>Available Resources:</strong> {localMemoryInfo.totalMem} GB total RAM ({localMemoryInfo.freeMem} GB currently free) · {localMemoryInfo.cpus} CPU threads
+                        </div>
+                        <div style={{ marginTop: '2px' }}>
+                          <strong style={{ color: 'var(--primary)' }}>Recommended for {engine.toUpperCase()}:</strong> {recommendedMin} GB min / {recommendedMax} GB max (slider max: {localRamLimit} GB)
+                        </div>
+                      </>
+                    ) : 'Detecting this PC’s memory and CPU capacity…'}
+                  </div>
+                  {localMemoryInfo && (
+                    <button
+                      type="button"
+                      className="cli-btn cli-btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: '10.5px' }}
+                      onClick={() => {
+                        setMinRam(recommendedMin);
+                        setMaxRam(recommendedMax);
+                      }}
+                    >
+                      Use Recommended ({recommendedMax} GB)
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             <div style={{ display: wizardStep === 1 ? 'grid' : 'none', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
@@ -506,6 +573,11 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                     </button>
                   );
                 })}
+              </div>
+              <div style={{ marginTop: '8px', fontSize: '10.5px', color: 'var(--muted-text)' }}>
+                {hostService === 'local'
+                  ? 'Runs locally on this PC. Choose Local Network, Tailscale VPN, or Playit.gg tunnel below.'
+                  : `Registers a ${hostService.toUpperCase()} node and opens Cloud & Network setup after creation — no local server process will be started on this PC.`}
               </div>
             </div>
 
@@ -629,9 +701,21 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
 
           {/* Sticky Footer Actions */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '12px 16px', borderTop: '1px solid var(--border)', background: 'var(--bg-elevated)', flexShrink: 0 }}>
-            <button type="button" className="cli-btn cli-btn-muted" onClick={wizardStep === 0 ? onClose : () => setWizardStep(step => Math.max(0, step - 1))} disabled={isSubmitting}>
-              {wizardStep === 0 ? 'Cancel' : 'Back'}
-            </button>
+            {isSubmitting ? (
+              <button
+                type="button"
+                className="cli-btn cli-btn-danger"
+                onClick={() => {
+                  window.mcServerAPI?.cancelServerCreation?.();
+                }}
+              >
+                Cancel Creation
+              </button>
+            ) : (
+              <button type="button" className="cli-btn cli-btn-muted" onClick={wizardStep === 0 ? onClose : () => setWizardStep(step => Math.max(0, step - 1))}>
+                {wizardStep === 0 ? 'Cancel' : 'Back'}
+              </button>
+            )}
             {wizardStep < 2 ? (
               <button type="button" className="cli-btn" disabled={isSubmitting} onClick={handleContinue}>Continue <span aria-hidden="true">→</span></button>
             ) : (

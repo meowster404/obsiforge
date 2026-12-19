@@ -20,6 +20,8 @@ describe('ObsiForge core utilities', () => {
     const updater = new GitHubUpdaterService();
     expect(updater.isNewerVersion('2.0.0', '2.0.0b')).toBe(true);
     expect(updater.isNewerVersion('2.1.0b', '2.0.0b')).toBe(true);
+    expect(updater.isNewerVersion('2.1.0-beta.2', '2.1.0-beta.1')).toBe(true);
+    expect(updater.isNewerVersion('2.1.0-beta.1', '2.1.0-beta.2')).toBe(false);
     expect(updater.isNewerVersion('2.0.0b', '2.0.0b')).toBe(false);
     expect(updater.isNewerVersion('1.0.3b', '2.0.0b')).toBe(false);
   });

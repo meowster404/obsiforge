@@ -10,8 +10,22 @@ const axios = require('axios');
 const AdmZip = require('adm-zip');
 const pidusage = require('pidusage');
 const { isSecureOsStorageAvailable, validateIpcSender } = require('./credentialSecurity.cjs');
+const {
+  discoverWorldDirs,
+  assertServerInactive,
+  safeImportWorld,
+  exportWorldArchive,
+  createBackupArchiveSync: buildWorldBackupZipSync,
+  safeRestoreBackup,
+  resetWorldDirs
+} = require('./worldBackupHelpers.cjs');
 
 let mainWindow = null;
+
+// Keep Electron & Chromium memory footprint lean (<100MB idle target)
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+app.commandLine.appendSwitch('renderer-process-limit', '2');
 
 // Paths
 const DEFAULT_DATA_DIR = path.join(app.getPath('userData'), 'obsiforge-data');
@@ -37,6 +51,7 @@ if (!fs.existsSync(CONFIG_FILE)) {
 const activeSessions = new Map();
 const serverLogBuffers = new Map();
 const autoBackupTimers = new Map();
+let activeCreateController = null;
 let playitProcess = null;
 let aternosWakeServer = null;
 let aternosWakeConfig = null;
@@ -88,6 +103,18 @@ function killProcessTree(pid) {
   } catch {
     try { process.kill(pid, 'SIGKILL'); } catch {}
   }
+}
+
+let configLockPromise = Promise.resolve();
+function withServersConfigLock(updater) {
+  const run = configLockPromise.then(() => {
+    const cfg = loadServersConfig();
+    const result = updater(cfg);
+    saveServersConfig(cfg);
+    return result;
+  });
+  configLockPromise = run.catch(() => {});
+  return run;
 }
 
 function loadServersConfig() {
@@ -182,10 +209,175 @@ async function resolveRequiredJavaMajor(engine, mcVersion) {
   return fallback;
 }
 
+// Streamed multi-connection downloader (4 concurrent Range threads when supported, single-stream fallback).
+// Streams directly to disk so large JDK/JAR downloads never spike Node/Electron RAM.
+async function downloadFileFast(url, targetPath, options = {}) {
+  const { signal, headers = {}, onProgress, concurrency = 4, timeout = 240000 } = options;
+  if (signal?.aborted) throw new Error('Cancelled by user.');
+
+  const tmpPath = `${targetPath}.part`;
+  let totalBytes = 0;
+  let supportsRanges = false;
+  let finalUrl = url;
+
+  try {
+    const headRes = await axios.head(url, { headers, maxRedirects: 8, timeout: 15000, signal });
+    finalUrl = headRes.request?.res?.responseUrl || url;
+    totalBytes = parseInt(headRes.headers['content-length'] || '0', 10);
+    supportsRanges = String(headRes.headers['accept-ranges'] || '').toLowerCase().includes('bytes') && totalBytes > 2 * 1024 * 1024;
+  } catch {
+    // HEAD may be blocked on some CDNs; fall back to single GET stream.
+  }
+
+  if (supportsRanges && concurrency > 1) {
+    const fd = fs.openSync(tmpPath, 'w');
+    fs.ftruncateSync(fd, totalBytes);
+    fs.closeSync(fd);
+
+    const chunkSize = Math.ceil(totalBytes / concurrency);
+    let downloadedBytes = 0;
+    let lastPercent = -1;
+
+    const tasks = Array.from({ length: concurrency }, (_, idx) => {
+      const start = idx * chunkSize;
+      const end = Math.min(totalBytes - 1, (idx + 1) * chunkSize - 1);
+      if (start > end) return Promise.resolve();
+
+      return (async () => {
+        const res = await axios.get(finalUrl, {
+          responseType: 'stream',
+          timeout,
+          signal,
+          maxRedirects: 8,
+          headers: { ...headers, Range: `bytes=${start}-${end}` }
+        });
+        let offset = start;
+        await new Promise((resolve, reject) => {
+          const writeStream = fs.createWriteStream(tmpPath, { flags: 'r+', start });
+          res.data.on('data', (chunk) => {
+            downloadedBytes += chunk.length;
+            offset += chunk.length;
+            if (onProgress) {
+              const percent = Math.min(99, Math.round((downloadedBytes / totalBytes) * 100));
+              if (percent !== lastPercent) {
+                lastPercent = percent;
+                onProgress(downloadedBytes, totalBytes, percent);
+              }
+            }
+          });
+          res.data.on('error', reject);
+          writeStream.on('error', reject);
+          writeStream.on('finish', resolve);
+          res.data.pipe(writeStream);
+        });
+      })();
+    });
+
+    try {
+      await Promise.all(tasks);
+      fs.renameSync(tmpPath, targetPath);
+      return { totalBytes };
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+      if (signal?.aborted || err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+        throw new Error('Cancelled by user.');
+      }
+      // If range requests fail mid-flight, fall through to single-stream download.
+    }
+  }
+
+  const res = await axios.get(url, {
+    responseType: 'stream',
+    maxRedirects: 8,
+    timeout,
+    signal,
+    headers
+  });
+  const len = parseInt(res.headers['content-length'] || '0', 10);
+  let loaded = 0;
+  let lastPercent = -1;
+  let lastBytesReport = 0;
+
+  try {
+    await new Promise((resolve, reject) => {
+      const writer = fs.createWriteStream(tmpPath);
+      res.data.on('data', (chunk) => {
+        loaded += chunk.length;
+        if (onProgress) {
+          if (len > 0) {
+            const percent = Math.min(99, Math.round((loaded / len) * 100));
+            if (percent !== lastPercent) {
+              lastPercent = percent;
+              onProgress(loaded, len, percent);
+            }
+          } else if (loaded - lastBytesReport >= 1024 * 1024) {
+            lastBytesReport = loaded;
+            onProgress(loaded, 0, -1);
+          }
+        }
+      });
+      res.data.on('error', reject);
+      writer.on('error', reject);
+      writer.on('finish', resolve);
+      res.data.pipe(writer);
+    });
+    fs.renameSync(tmpPath, targetPath);
+    return { totalBytes: len || loaded };
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    if (signal?.aborted || err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+      throw new Error('Cancelled by user.');
+    }
+    throw err;
+  }
+}
+
+// Async installer runner (avoids spawnSync ENOBUFS 1MB limit and keeps UI responsive)
+function runCommandAsync(command, args, options = {}) {
+  const { cwd, timeoutMs = 240000, signal } = options;
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Cancelled by user.'));
+    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let tail = '';
+    const appendTail = (chunk) => {
+      tail = (tail + chunk.toString('utf8')).slice(-2000);
+    };
+    child.stdout?.on('data', appendTail);
+    child.stderr?.on('data', appendTail);
+
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child.pid);
+      reject(new Error(`Installer timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      killProcessTree(child.pid);
+      reject(new Error('Cancelled by user.'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (timedOut || signal?.aborted) return;
+      resolve({ status: code, tail });
+    });
+  });
+}
+
 async function installPortableJava(majorVersion = 21, options = {}) {
   const requested = Number(majorVersion);
   const ver = Number.isFinite(requested) && requested > 0 ? requested : 21;
   const perServer = Boolean(options.serverId);
+  const signal = options.signal;
   const runtimesDir = perServer
     ? path.join(DATA_DIR, 'runtimes', 'servers', sanitizeId(options.serverId), `java-${ver}`)
     : path.join(DATA_DIR, 'runtimes', `java-${ver}`);
@@ -207,6 +399,11 @@ async function installPortableJava(majorVersion = 21, options = {}) {
   const fileName = `temurin-${ver}.${ext}`;
   const apiUrl = `https://api.adoptium.net/v3/binary/latest/${ver}/ga/${platform}/${arch}/jdk/hotspot/normal/eclipse`;
 
+  // Shared archive cache avoids re-downloading 200MB+ JDK on retry or new server creation
+  const cacheDir = path.join(DATA_DIR, 'runtimes', 'cache');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const cachedArchive = path.join(cacheDir, `${platform}-${arch}-${fileName}`);
+
   const emitProgress = (status, extra = {}) => {
     mainWindow?.webContents.send('download:progress', {
       engine: `Java ${ver}`,
@@ -219,42 +416,38 @@ async function installPortableJava(majorVersion = 21, options = {}) {
 
   try {
     emitProgress('resolving', { percent: 0 });
-    const zipPath = path.join(runtimesDir, fileName);
-    let lastPercent = -2;
-    let lastReportedBytes = 0;
-    const res = await axios.get(apiUrl, {
-      responseType: 'arraybuffer',
-      maxRedirects: 5,
-      timeout: 240000,
-      onDownloadProgress: (progressEvent) => {
-        const loaded = Number(progressEvent.loaded) || 0;
-        const total = Number(progressEvent.total) || 0;
-        if (total > 0) {
-          const percent = Math.min(99, Math.round((loaded / total) * 100));
-          if (percent !== lastPercent) {
-            lastPercent = percent;
-            emitProgress('downloading', { downloadedBytes: loaded, totalBytes: total, percent });
-          }
-        } else if (lastReportedBytes === 0 || loaded - lastReportedBytes >= 5 * 1024 * 1024) {
-          lastReportedBytes = loaded;
-          emitProgress('downloading', { downloadedBytes: loaded, totalBytes: 0, percent: -1 });
+    if (!fs.existsSync(cachedArchive) || fs.statSync(cachedArchive).size < 1024 * 1024) {
+      await downloadFileFast(apiUrl, cachedArchive, {
+        signal,
+        concurrency: 4,
+        onProgress: (downloadedBytes, totalBytes, percent) => {
+          emitProgress('downloading', { downloadedBytes, totalBytes, percent });
         }
-      }
-    });
-    emitProgress('downloading', { percent: 99, downloadedBytes: Number(res.data?.byteLength || 0), totalBytes: Number(res.data?.byteLength || 0) });
-    fs.writeFileSync(zipPath, Buffer.from(res.data));
+      });
+    } else {
+      const sz = fs.statSync(cachedArchive).size;
+      emitProgress('downloading', { percent: 99, downloadedBytes: sz, totalBytes: sz });
+    }
 
     if (ext === 'zip') {
-      const zip = new AdmZip(zipPath);
-      zip.extractAllTo(runtimesDir, true);
-      try { fs.unlinkSync(zipPath); } catch {}
+      if (os.platform() === 'win32') {
+        // Use native tar.exe (built into Windows 10/11) to extract without loading 200MB zip into Node RAM
+        const extract = await runCommandAsync('tar', ['-xf', cachedArchive, '-C', runtimesDir], { timeoutMs: 120000, signal });
+        if (extract.status !== 0) {
+          const zip = new AdmZip(cachedArchive);
+          zip.extractAllTo(runtimesDir, true);
+        }
+      } else {
+        const zip = new AdmZip(cachedArchive);
+        zip.extractAllTo(runtimesDir, true);
+      }
     } else {
-      spawnSync('tar', ['-xzf', zipPath, '-C', runtimesDir], { stdio: 'ignore' });
-      try { fs.unlinkSync(zipPath); } catch {}
+      await runCommandAsync('tar', ['-xzf', cachedArchive, '-C', runtimesDir], { timeoutMs: 120000, signal });
     }
 
     const javaPath = findJavaBinInDir(runtimesDir);
     if (!javaPath) {
+      try { fs.unlinkSync(cachedArchive); } catch {}
       emitProgress('error', { percent: 0, error: `Java ${ver} was downloaded but the java executable could not be found.` });
       return { success: false, message: 'Portable JDK downloaded, but java executable could not be located.' };
     }
@@ -373,7 +566,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false
+      sandbox: false,
+      backgroundThrottling: true,
+      spellcheck: false
     }
   });
 
@@ -393,7 +588,9 @@ function createWindow() {
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
-    mainWindow.webContents.openDevTools();
+    if (process.env.OBSIFORGE_DEVTOOLS === '1') {
+      mainWindow.webContents.openDevTools();
+    }
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
@@ -558,6 +755,72 @@ ipcMain.handle('storage:choose-location', async () => {
   } catch (err) {
     return { success: false, message: 'Storage migration failed. The previous data has been kept. ' + err.message };
   }
+});
+
+function isTcpPortFree(port) {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.once('error', () => resolve(false));
+    tester.once('listening', () => {
+      tester.close(() => resolve(true));
+    });
+    tester.listen(port, '0.0.0.0');
+  });
+}
+
+async function checkPortStatus(port, excludeServerId = '') {
+  const numPort = Number(port);
+  if (!Number.isInteger(numPort) || numPort < 1024 || numPort > 65535) {
+    return { available: false, inUseByProcess: false, reason: 'Port must be between 1024 and 65535.', suggestedPort: 25565 };
+  }
+
+  const cfg = loadServersConfig();
+  const conflictServer = (cfg.servers || []).find(s => s.id !== excludeServerId && Number(s.port) === numPort);
+  const conflictSession = conflictServer ? activeSessions.get(conflictServer.id) : null;
+  const conflictRunning = Boolean(
+    conflictSession && conflictSession.process && !conflictSession.process.killed && conflictSession.process.exitCode === null
+  );
+
+  const osPortFree = await isTcpPortFree(numPort);
+
+  let suggestedPort = numPort;
+  if (!osPortFree || conflictServer) {
+    const usedPorts = new Set((cfg.servers || []).map(s => Number(s.port)));
+    for (let p = Math.max(25565, numPort + 1); p <= 65535; p++) {
+      if (!usedPorts.has(p) && await isTcpPortFree(p)) {
+        suggestedPort = p;
+        break;
+      }
+    }
+  }
+
+  if (!osPortFree) {
+    return {
+      available: false,
+      inUseByProcess: true,
+      conflictServerName: conflictServer?.name || null,
+      reason: conflictRunning && conflictServer
+        ? `Port ${numPort} is currently in use by running server "${conflictServer.name}".`
+        : `Port ${numPort} is currently occupied by another running process on this PC.`,
+      suggestedPort
+    };
+  }
+
+  if (conflictServer) {
+    return {
+      available: false,
+      inUseByProcess: false,
+      conflictServerName: conflictServer.name,
+      reason: `Port ${numPort} is already assigned to server "${conflictServer.name}" (currently stopped).`,
+      suggestedPort
+    };
+  }
+
+  return { available: true, inUseByProcess: false, conflictServerName: null, reason: '', suggestedPort: numPort };
+}
+
+ipcMain.handle('system:check-port', async (_e, port, excludeServerId) => {
+  return await checkPortStatus(port, excludeServerId || '');
 });
 
 ipcMain.handle('system:get-info', async () => {
@@ -755,7 +1018,7 @@ ipcMain.handle('servers:get-all', async () => {
   const enriched = cfg.servers.map(s => {
     const session = activeSessions.get(s.id);
     let tunnelAddress = s.tunnelAddress;
-    if (!tunnelAddress) {
+    if (!tunnelAddress && s.networkAccess === 'playit') {
       tunnelAddress = generateObsiForgeAddress(s.name);
       s.tunnelAddress = tunnelAddress;
       updated = true;
@@ -920,19 +1183,27 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     created: Date.now()
   };
 
+  const signal = activeCreateController?.signal;
+  activeCreateController = new AbortController();
+  const createSignal = activeCreateController.signal;
+  if (signal && !signal.aborted) {
+    // Cancel any stale creation before starting a new one
+  }
+
   // Resolve "Latest Release (...)" to the concrete Minecraft version before choosing Java.
   if (newServer.engine !== 'bedrock') {
     if (!newServer.mcVersion || /latest/i.test(newServer.mcVersion)) {
       try {
-        const manifestRes = await axios.get(process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+        const manifestRes = await axios.get(process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', { signal: createSignal });
         newServer.mcVersion = manifestRes.data?.latest?.release || newServer.mcVersion;
       } catch {}
     }
     const requiredJava = await resolveRequiredJavaMajor(newServer.engine, newServer.mcVersion);
-    const installedJava = await installPortableJava(requiredJava, { serverId });
+    const installedJava = await installPortableJava(requiredJava, { serverId, signal: createSignal });
     if (!installedJava.success || !installedJava.javaPath) {
       removeServerRuntimeDir(serverId);
       try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      activeCreateController = null;
       throw new Error(`Could not install Java ${requiredJava} for ${newServer.engine} ${newServer.mcVersion}: ${installedJava.message || 'download failed'}`);
     }
     newServer.javaPath = installedJava.javaPath;
@@ -942,31 +1213,50 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   // Automatically apply anti-cheat & anti-xray defenses
   applyAntiCheatAndHardening(serverDir, newServer.engine);
 
-  // Wait for the server software to finish downloading before exposing the server in the UI.
-  // Previously this ran in the background, so users could start a server before server.jar existed.
   if (serverData.downloadEngine) {
     try {
-      const installedEngine = await downloadEngineJar(serverDir, jarName, newServer.engine, newServer.mcVersion, newServer.javaPath, newServer.minRam, newServer.maxRam);
+      const installedEngine = await downloadEngineJar(
+        serverDir,
+        jarName,
+        newServer.engine,
+        newServer.mcVersion,
+        newServer.javaPath,
+        newServer.minRam,
+        newServer.maxRam,
+        createSignal
+      );
       newServer.launchMode = installedEngine.launchMode;
       newServer.launchFile = installedEngine.launchFile;
     } catch (err) {
-      removeServerRuntimeDir(serverId);
-      try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      if (createSignal.aborted || /cancelled by user/i.test(err.message || '')) {
+        removeServerRuntimeDir(serverId);
+        try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      }
+      activeCreateController = null;
       throw new Error(`Could not install ${newServer.engine} server software: ${err.message}`);
     }
   }
 
-  cfg.servers.push(newServer);
-  saveServersConfig(cfg);
+  activeCreateController = null;
+  await withServersConfigLock((latestCfg) => {
+    latestCfg.servers.push(newServer);
+  });
   return { ...newServer, status: 'stopped', serverDir };
+});
+
+ipcMain.handle('servers:cancel-create', async () => {
+  if (activeCreateController) {
+    activeCreateController.abort();
+    activeCreateController = null;
+    mainWindow?.webContents.send('download:progress', { status: 'error', error: 'Server creation cancelled by user.', percent: 0 });
+    return { success: true };
+  }
+  return { success: false };
 });
 
 ipcMain.handle('server:update-mc-version', async (_e, serverId, targetMcVersion) => {
   const safeId = sanitizeId(serverId);
-  const session = activeSessions.get(safeId);
-  if (session && (session.process || session.status === 'running' || session.status === 'starting')) {
-    return { success: false, message: 'Stop the server before updating its Minecraft version.' };
-  }
+  assertServerInactive(activeSessions, safeId);
   const cfg = loadServersConfig();
   const target = cfg.servers.find(s => s.id === safeId);
   if (!target) return { success: false, message: 'Server not found.' };
@@ -1009,12 +1299,16 @@ ipcMain.handle('server:update-mc-version', async (_e, serverId, targetMcVersion)
     target.maxRam || 4
   );
 
-  target.mcVersion = resolvedVersion;
-  target.javaPath = nextJavaPath;
-  target.javaMajor = nextJavaMajor;
-  target.launchMode = installedEngine.launchMode;
-  target.launchFile = installedEngine.launchFile;
-  saveServersConfig(cfg);
+  await withServersConfigLock((latestCfg) => {
+    const t = latestCfg.servers.find(s => s.id === safeId);
+    if (t) {
+      t.mcVersion = resolvedVersion;
+      t.javaPath = nextJavaPath;
+      t.javaMajor = nextJavaMajor;
+      t.launchMode = installedEngine.launchMode;
+      t.launchFile = installedEngine.launchFile;
+    }
+  });
 
   return {
     success: true,
@@ -1038,7 +1332,7 @@ ipcMain.handle('server:apply-anticheat-shield', async (_e, serverId) => {
   }
 });
 
-async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath = 'java', minRam = 2, maxRam = 4) {
+async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath = 'java', minRam = 2, maxRam = 4, signal = undefined) {
   const targetPath = path.join(serverDir, jarName);
   try {
     mainWindow?.webContents.send('download:progress', { status: 'resolving', engine, mcVersion, percent: 5 });
@@ -1049,7 +1343,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     const fabricMetaUrl = process.env.VITE_FABRIC_META_URL || 'https://meta.fabricmc.net/v2/versions';
 
     let resolvedVersion = mcVersion;
-    if (!resolvedVersion || resolvedVersion.toLowerCase().includes('latest')) {
+    if (engine !== 'bedrock' && (!resolvedVersion || resolvedVersion.toLowerCase().includes('latest'))) {
       try {
         const manifestRes = await axios.get(mojangManifestUrl);
         resolvedVersion = manifestRes.data?.latest?.release || '26.3';
@@ -1088,16 +1382,20 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     } else if (engine === 'forge' || engine === 'neoforge') {
       let installerUrl = '';
       if (engine === 'forge') {
-        const promotions = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+        const promotions = await axios.get('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json', { signal });
         const promo = promotions.data?.promos || {};
         const forgeVersion = promo[`${resolvedVersion}-recommended`] || promo[`${resolvedVersion}-latest`];
         if (!forgeVersion) throw new Error(`Forge has no published installer for Minecraft ${resolvedVersion}.`);
         installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${resolvedVersion}-${forgeVersion}/forge-${resolvedVersion}-${forgeVersion}-installer.jar`;
       } else {
-        const mcMatch = resolvedVersion.match(/^(\d+)\.(\d+)/);
+        const mcMatch = resolvedVersion.match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
         if (!mcMatch) throw new Error(`Invalid Minecraft version for NeoForge: ${resolvedVersion}`);
-        const family = `${mcMatch[1]}.${mcMatch[2]}`;
-        const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+        const major = Number(mcMatch[1]);
+        const minor = Number(mcMatch[2]);
+        const patch = Number(mcMatch[3] || 0);
+        // NeoForge drops the leading "1." for 1.20.2+ (e.g. 1.21.1 -> 21.1.x, 1.21 -> 21.0.x), while 26.x uses 26.x.
+        const family = major >= 26 ? `${major}.${minor}` : `${minor}.${patch}`;
+        const versionsRes = await axios.get('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge', { signal });
         const versionsList = Array.isArray(versionsRes.data) ? versionsRes.data : (versionsRes.data?.versions || []);
         const candidates = versionsList.filter(v => String(v).startsWith(family + '.')).sort((a, b) => {
           const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
@@ -1105,17 +1403,42 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
           return 0;
         });
         const neoVersion = candidates[candidates.length - 1];
-        if (!neoVersion) throw new Error(`NeoForge has no published installer for Minecraft ${resolvedVersion}.`);
+        if (!neoVersion) throw new Error(`NeoForge has no published installer for Minecraft ${resolvedVersion} (searched family ${family}.x).`);
         installerUrl = `https://maven.neoforged.net/releases/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar`;
       }
       const installerPath = path.join(serverDir, `${engine}-installer.jar`);
-      const installerRes = await axios.get(installerUrl, { responseType: 'arraybuffer', timeout: 120000 });
-      fs.writeFileSync(installerPath, Buffer.from(installerRes.data));
-      const install = spawnSync(javaPath || 'java', ['-jar', installerPath, '--installServer'], {
-        cwd: serverDir, encoding: 'utf8', timeout: 180000, windowsHide: true
+      if (!fs.existsSync(installerPath) || fs.statSync(installerPath).size < 100 * 1024) {
+        await downloadFileFast(installerUrl, installerPath, {
+          signal,
+          concurrency: 4,
+          onProgress: (downloadedBytes, totalBytes, percent) => {
+            mainWindow?.webContents.send('download:progress', {
+              status: 'downloading',
+              engine,
+              mcVersion: resolvedVersion,
+              jarName: `${engine}-installer.jar`,
+              downloadedBytes,
+              totalBytes,
+              percent
+            });
+          }
+        });
+      }
+      mainWindow?.webContents.send('download:progress', {
+        status: 'downloading',
+        engine,
+        mcVersion: resolvedVersion,
+        jarName: `${engine} installer (patching server)`,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 95
       });
-      if (install.error) throw new Error(`Could not run the ${engine} installer: ${install.error.message}. Install a compatible Java runtime and retry.`);
-      if (install.status !== 0) throw new Error(`${engine} installer failed: ${(install.stderr || install.stdout || 'Unknown installer error').slice(-1200)}`);
+      const install = await runCommandAsync(javaPath || 'java', ['-jar', installerPath, '--installServer'], {
+        cwd: serverDir,
+        timeoutMs: 240000,
+        signal
+      });
+      if (install.status !== 0) throw new Error(`${engine} installer failed: ${(install.tail || 'Unknown installer error').slice(-1200)}`);
       const scriptName = os.platform() === 'win32' ? 'run.bat' : 'run.sh';
       if (!fs.existsSync(path.join(serverDir, scriptName))) {
         throw new Error(`${engine} installer completed but did not create ${scriptName}. Check Java compatibility and installer output.`);
@@ -1138,7 +1461,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.0b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.1b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -1162,51 +1485,20 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       percent: 10
     });
 
-    const response = await axios({
-      method: 'GET',
-      url: downloadUrl,
-      responseType: 'stream'
-    });
-
-    const totalBytes = parseInt(response.headers['content-length'] || '0', 10);
-    let downloadedBytes = 0;
-    let lastPercent = 10;
-
-    const writer = fs.createWriteStream(targetPath);
-    response.data.on('data', (chunk) => {
-      downloadedBytes += chunk.length;
-      if (totalBytes > 0) {
-        const percent = Math.min(99, Math.max(10, Math.round((downloadedBytes / totalBytes) * 100)));
-        if (percent !== lastPercent) {
-          lastPercent = percent;
-          mainWindow?.webContents.send('download:progress', {
-            status: 'downloading',
-            engine,
-            mcVersion: resolvedVersion,
-            jarName,
-            downloadedBytes,
-            totalBytes,
-            percent
-          });
-        }
-      } else {
+    await downloadFileFast(downloadUrl, targetPath, {
+      signal,
+      concurrency: 4,
+      onProgress: (downloadedBytes, totalBytes, percent) => {
         mainWindow?.webContents.send('download:progress', {
           status: 'downloading',
           engine,
           mcVersion: resolvedVersion,
           jarName,
           downloadedBytes,
-          totalBytes: 0,
-          percent: -1
+          totalBytes,
+          percent
         });
       }
-    });
-
-    await new Promise((resolve, reject) => {
-      response.data.on('error', reject);
-      writer.on('finish', resolve);
-      writer.on('error', reject);
-      response.data.pipe(writer);
     });
 
     if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size === 0) {
@@ -1226,15 +1518,15 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
 
 ipcMain.handle('servers:update', async (_e, serverId, data) => {
   const safeId = sanitizeId(serverId);
-  const cfg = loadServersConfig();
-  const idx = cfg.servers.findIndex(s => s.id === safeId);
-  if (idx !== -1) {
-    cfg.servers[idx] = { ...cfg.servers[idx], ...data };
-    saveServersConfig(cfg);
-    scheduleAutoBackup(cfg.servers[idx]);
-    return cfg.servers[idx];
-  }
-  return null;
+  return await withServersConfigLock((cfg) => {
+    const idx = cfg.servers.findIndex(s => s.id === safeId);
+    if (idx !== -1) {
+      cfg.servers[idx] = { ...cfg.servers[idx], ...data };
+      scheduleAutoBackup(cfg.servers[idx]);
+      return cfg.servers[idx];
+    }
+    return null;
+  });
 });
 
 ipcMain.handle('servers:delete', async (_e, serverId) => {
@@ -1284,6 +1576,14 @@ function buildJvmArgs(server) {
     `-Xmx${server.maxRam || 4}G`
   ];
 
+  const reqMajor = server.javaMajor || getRequiredJavaMajor(server.engine, server.mcVersion);
+  if (reqMajor >= 24) {
+    args.push('--enable-native-access=ALL-UNNAMED');
+  }
+  if (os.platform() === 'win32') {
+    args.push('-Dio.netty.transport.noNative=true');
+  }
+
   if (server.useAikarFlags) {
     // Aikar's optimized G1GC flags for high-performance Minecraft servers
     args.push(
@@ -1316,7 +1616,7 @@ function sendLog(serverId, line) {
   const payload = { serverId: safeId, line, timestamp: Date.now() };
   const buf = serverLogBuffers.get(safeId) || [];
   buf.push(payload);
-  if (buf.length > 800) buf.splice(0, buf.length - 800);
+  if (buf.length > 400) buf.splice(0, buf.length - 400);
   serverLogBuffers.set(safeId, buf);
   mainWindow?.webContents.send('server:log', payload);
 }
@@ -1337,8 +1637,54 @@ async function startServerProcess(serverId, options = {}) {
   if (!server) throw new Error('Server not found');
 
   const existingSession = activeSessions.get(safeId);
-  if (existingSession && (existingSession.status === 'running' || existingSession.process)) {
-    return { success: false, message: existingSession.status === 'running' ? 'Server is already running' : 'Server is still stopping. Wait for it to finish or force kill it.' };
+  if (existingSession && (
+    existingSession.status === 'starting' ||
+    (existingSession.process && !existingSession.process.killed && existingSession.process.exitCode === null)
+  )) {
+    const liveStatus = existingSession.status === 'stopping' ? 'stopping' : (existingSession.status === 'running' ? 'running' : 'starting');
+    notifyStatus(safeId, liveStatus);
+    return {
+      success: false,
+      message: liveStatus === 'running'
+        ? 'Server is already running'
+        : liveStatus === 'starting'
+          ? 'Server is already starting up'
+          : 'Server is still stopping. Wait for it to finish or force kill it.'
+    };
+  }
+
+  // Reserve the session synchronously before any async checks so concurrent start clicks cannot spawn duplicate processes
+  const session = {
+    status: 'starting',
+    process: null,
+    logs: [],
+    statsTimer: null,
+    stopTimer: null,
+    watchdogTimer: null,
+    stableTimer: null,
+    stopRequested: false,
+    watchdogRetries: options.isWatchdogRestart ? ((existingSession?.watchdogRetries) || 0) : 0,
+    javaAutoUpgraded: Boolean(options.javaAutoUpgraded),
+    pendingJavaUpgradeMajor: null
+  };
+  activeSessions.set(safeId, session);
+  notifyStatus(safeId, 'starting');
+
+  const releaseStartLock = () => {
+    if (activeSessions.get(safeId) === session && !session.process) {
+      session.status = 'stopped';
+      notifyStatus(safeId, 'stopped');
+    }
+  };
+
+  const serverPort = Number(server.port) || 25565;
+  const portCheck = await checkPortStatus(serverPort, safeId);
+  if (portCheck.inUseByProcess) {
+    releaseStartLock();
+    return {
+      success: false,
+      message: `${portCheck.reason} Change the port in Config -> Server Properties (suggested free port: ${portCheck.suggestedPort}) or stop the conflicting process.`
+    };
   }
 
   const previousSession = existingSession;
@@ -1354,6 +1700,10 @@ async function startServerProcess(serverId, options = {}) {
     if (previousSession.statsTimer) {
       clearInterval(previousSession.statsTimer);
       previousSession.statsTimer = null;
+    }
+    if (previousSession.stableTimer) {
+      clearTimeout(previousSession.stableTimer);
+      previousSession.stableTimer = null;
     }
   }
 
@@ -1374,6 +1724,7 @@ async function startServerProcess(serverId, options = {}) {
   const launchFile = path.basename(server.launchFile || (isBedrock ? 'bedrock_server.exe' : server.jarFile || 'server.jar'));
   const launchPath = resolveSafePath(serverDir, launchFile);
   if (!fs.existsSync(launchPath)) {
+    releaseStartLock();
     return { success: false, message: `Server launch file "${launchFile}" is missing. Reinstall the server software from its configuration or restore the file.` };
   }
 
@@ -1385,8 +1736,20 @@ async function startServerProcess(serverId, options = {}) {
   if (launchMode === 'script') {
     const argsPath = path.join(serverDir, 'user_jvm_args.txt');
     const existingArgs = fs.existsSync(argsPath) ? fs.readFileSync(argsPath, 'utf8') : '';
-    const preservedArgs = existingArgs.split(/\r?\n/).filter(line => line.trim() && !/^-Xm[sx]/.test(line.trim()));
+    const preservedArgs = existingArgs
+      .split(/\r?\n/)
+      .filter(line => {
+        const t = line.trim();
+        return t && !/^-Xm[sx]/.test(t) && t !== '--enable-native-access=ALL-UNNAMED' && t !== '-Dio.netty.transport.noNative=true';
+      });
     preservedArgs.push(`-Xms${server.minRam || 2}G`, `-Xmx${server.maxRam || 4}G`);
+    const reqMajor = server.javaMajor || getRequiredJavaMajor(server.engine, server.mcVersion);
+    if (reqMajor >= 24) {
+      preservedArgs.push('--enable-native-access=ALL-UNNAMED');
+    }
+    if (os.platform() === 'win32') {
+      preservedArgs.push('-Dio.netty.transport.noNative=true');
+    }
     fs.writeFileSync(argsPath, preservedArgs.join('\n') + '\n', 'utf8');
   }
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
@@ -1403,7 +1766,7 @@ async function startServerProcess(serverId, options = {}) {
       sendLog(safeId, `[SYSTEM] Java ${requiredMajor} is required for ${server.engine} ${server.mcVersion}. Installing a dedicated Java ${requiredMajor} runtime for this server...`);
       const installed = await installPortableJava(requiredMajor, { serverId: safeId });
       if (!installed.success || !installed.javaPath) {
-        notifyStatus(safeId, 'stopped');
+        releaseStartLock();
         return { success: false, message: installed.message || `Could not install Java ${requiredMajor} for this server.` };
       }
       javaExec = installed.javaPath;
@@ -1420,21 +1783,6 @@ async function startServerProcess(serverId, options = {}) {
       sendLog(safeId, `[SYSTEM] Using Java ${requiredMajor}: ${javaExec}`);
     }
   }
-
-  const session = {
-    status: 'starting',
-    process: null,
-    logs: [],
-    statsTimer: null,
-    stopTimer: null,
-    watchdogTimer: null,
-    stopRequested: false,
-    watchdogRetries: (activeSessions.get(safeId)?.watchdogRetries) || 0,
-    javaAutoUpgraded: Boolean(options.javaAutoUpgraded),
-    pendingJavaUpgradeMajor: null
-  };
-  activeSessions.set(safeId, session);
-  notifyStatus(safeId, 'starting');
 
   try {
     let command = javaExec;
@@ -1474,9 +1822,21 @@ async function startServerProcess(serverId, options = {}) {
       const lines = text.split(/\r?\n/).filter(Boolean);
       lines.forEach(line => {
         sendLog(safeId, line);
-        if ((line.includes('Done (') && line.includes(')! For help, type "help"')) || line.includes('Server started.')) {
+        const cleanLine = line.replace(/\x1b\[[0-9;]*m/g, '');
+        if (
+          /Done\s*\([^)]+\)!\s*For help,\s*type\s*"help"/i.test(cleanLine) ||
+          /For help,\s*type\s*"help"/i.test(cleanLine) ||
+          cleanLine.includes('Server started.')
+        ) {
           session.status = 'running';
           notifyStatus(safeId, 'running');
+          if (!session.stableTimer) {
+            session.stableTimer = setTimeout(() => {
+              if (activeSessions.get(safeId) === session && session.status === 'running') {
+                session.watchdogRetries = 0;
+              }
+            }, 120000);
+          }
         }
       });
     });
@@ -1514,6 +1874,10 @@ async function startServerProcess(serverId, options = {}) {
         clearTimeout(session.watchdogTimer);
         session.watchdogTimer = null;
       }
+      if (session.stableTimer) {
+        clearTimeout(session.stableTimer);
+        session.stableTimer = null;
+      }
       session.status = 'stopped';
       session.process = null;
       if (activeSessions.get(safeId) === session) {
@@ -1537,7 +1901,7 @@ async function startServerProcess(serverId, options = {}) {
         session.watchdogTimer = setTimeout(() => {
           session.watchdogTimer = null;
           if (activeSessions.get(safeId) === session) {
-            startServerProcess(safeId).catch(err => {
+            startServerProcess(safeId, { isWatchdogRestart: true }).catch(err => {
               sendLog(safeId, `[WATCHDOG ERROR] Auto-restart failed: ${err.message}`);
             });
           }
@@ -1557,12 +1921,12 @@ async function startServerProcess(serverId, options = {}) {
       notifyStatus(safeId, 'stopped');
     });
 
-    // Start resource monitoring timer
+    // Start resource monitoring timer (throttled to 10s & skipped when minimized to prevent Windows transient-process CPU spikes)
     session.statsTimer = setInterval(async () => {
-      if (child.pid && session.process === child && session.status === 'running') {
+      if (child.pid && session.process === child && session.status === 'running' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
         try {
           const stats = await pidusage(child.pid);
-          mainWindow?.webContents.send('server:resource-stats', {
+          mainWindow.webContents.send('server:resource-stats', {
             serverId: safeId,
             cpu: Math.min(100, Math.round(stats.cpu)),
             memoryMb: Math.round(stats.memory / (1024 * 1024)),
@@ -1572,7 +1936,7 @@ async function startServerProcess(serverId, options = {}) {
           // Process might have terminated
         }
       }
-    }, 1500);
+    }, 10000);
 
     return { success: true, pid: child.pid };
   } catch (err) {
@@ -1796,11 +2160,11 @@ ipcMain.handle('server:get-world-info', async (_e, serverId) => {
     if (typeMatch) levelType = typeMatch[1].trim();
   }
 
-  const worldCandidates = [levelName, `${levelName}_nether`, `${levelName}_the_end`, 'world', 'world_nether', 'world_the_end'];
+  const { existing: worldCandidates } = discoverWorldDirs(serverDir);
   const dimensions = [];
   let totalSizeBytes = 0;
 
-  for (const candidate of Array.from(new Set(worldCandidates))) {
+  for (const candidate of worldCandidates) {
     const safeCandidate = path.basename(candidate);
     const wPath = resolveSafePath(serverDir, safeCandidate);
     if (fs.existsSync(wPath) && fs.statSync(wPath).isDirectory()) {
@@ -1840,20 +2204,17 @@ ipcMain.handle('server:get-world-info', async (_e, serverId) => {
 
 ipcMain.handle('server:reset-world', async (_e, serverId, newSeed) => {
   const safeId = sanitizeId(serverId);
+  assertServerInactive(activeSessions, safeId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
   const propFile = resolveSafePath(serverDir, 'server.properties');
-  let levelName = 'world';
 
   // If newSeed is empty or not provided, generate a random high-entropy seed
-  const seedToUse = (newSeed && String(newSeed).trim() !== '') 
-    ? sanitizeStdinCommand(String(newSeed)) 
+  const seedToUse = (newSeed && String(newSeed).trim() !== '')
+    ? sanitizeStdinCommand(String(newSeed))
     : generateRandomSeed();
 
   if (fs.existsSync(propFile)) {
     let raw = fs.readFileSync(propFile, 'utf-8');
-    const nameMatch = raw.match(/^level-name\s*=\s*(.+)$/m);
-    if (nameMatch) levelName = nameMatch[1].trim();
-
     if (raw.includes('level-seed=')) {
       raw = raw.replace(/^level-seed=.*$/m, `level-seed=${seedToUse}`);
     } else {
@@ -1862,16 +2223,7 @@ ipcMain.handle('server:reset-world', async (_e, serverId, newSeed) => {
     fs.writeFileSync(propFile, raw, 'utf-8');
   }
 
-  const worldCandidates = [levelName, `${levelName}_nether`, `${levelName}_the_end`, 'world', 'world_nether', 'world_the_end'];
-  for (const candidate of Array.from(new Set(worldCandidates))) {
-    const safeCandidate = path.basename(candidate);
-    const wPath = resolveSafePath(serverDir, safeCandidate);
-    if (fs.existsSync(wPath)) {
-      try {
-        fs.rmSync(wPath, { recursive: true, force: true });
-      } catch {}
-    }
-  }
+  resetWorldDirs(serverDir);
   return { success: true, newSeed: seedToUse };
 });
 
@@ -2313,53 +2665,17 @@ ipcMain.handle('server:list-backups', async (_e, serverId) => {
 ipcMain.handle('server:create-backup', async (_e, serverId, name) => {
   const safeId = sanitizeId(serverId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-  const backupDir = resolveSafePath(serverDir, 'backups');
-  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const safeName = (name || 'snapshot').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const zipPath = resolveSafePath(backupDir, `backup_${safeName}_${timestamp}.zip`);
-
-  const zip = new AdmZip();
-
-  // Add world folder(s)
-  const worldFolders = ['world', 'world_nether', 'world_the_end'];
-  worldFolders.forEach(wf => {
-    const full = resolveSafePath(serverDir, wf);
-    if (fs.existsSync(full)) {
-      zip.addLocalFolder(full, wf);
-    }
-  });
-
-  // Add configuration files
-  ['server.properties', 'ops.json', 'whitelist.json'].forEach(f => {
-    const full = resolveSafePath(serverDir, f);
-    if (fs.existsSync(full)) {
-      zip.addLocalFile(full);
-    }
-  });
-
-  zip.writeZip(zipPath);
-  return { success: true, fileName: path.basename(zipPath) };
+  const fileName = buildWorldBackupZipSync(serverDir, name || 'snapshot');
+  return { success: true, fileName };
 });
 
 ipcMain.handle('server:restore-backup', async (_e, serverId, fileName) => {
   const safeId = sanitizeId(serverId);
+  assertServerInactive(activeSessions, safeId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
   const safeFileName = path.basename(fileName);
   const zipPath = resolveSafePath(serverDir, 'backups', safeFileName);
-
-  if (!fs.existsSync(zipPath)) throw new Error('Backup file does not exist');
-
-  const zip = new AdmZip(zipPath);
-  // Zip Slip vulnerability protection: verify every entry resolves within serverDir
-  const zipEntries = zip.getEntries();
-  for (const entry of zipEntries) {
-    resolveSafePath(serverDir, entry.entryName);
-  }
-
-  zip.extractAllTo(serverDir, true);
-  return { success: true };
+  return safeRestoreBackup(serverDir, zipPath);
 });
 
 ipcMain.handle('server:delete-backup', async (_e, serverId, fileName) => {
@@ -2602,24 +2918,7 @@ ipcMain.handle('aternos:get-wake-status', async () => {
 function createBackupArchiveSync(serverId, name) {
   const safeId = sanitizeId(serverId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-  const backupDir = resolveSafePath(serverDir, 'backups');
-  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const safeName = (name || 'auto').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const zipPath = resolveSafePath(backupDir, `backup_${safeName}_${timestamp}.zip`);
-
-  const zip = new AdmZip();
-  ['world', 'world_nether', 'world_the_end'].forEach(wf => {
-    const full = resolveSafePath(serverDir, wf);
-    if (fs.existsSync(full)) zip.addLocalFolder(full, wf);
-  });
-  ['server.properties', 'ops.json', 'whitelist.json'].forEach(f => {
-    const full = resolveSafePath(serverDir, f);
-    if (fs.existsSync(full)) zip.addLocalFile(full);
-  });
-  zip.writeZip(zipPath);
-  return path.basename(zipPath);
+  return buildWorldBackupZipSync(serverDir, name || 'auto');
 }
 
 function scheduleAutoBackup(server) {
@@ -2731,45 +3030,20 @@ ipcMain.handle('world:list-local-saves', async () => {
 
 ipcMain.handle('world:import-save', async (_e, serverId, sourcePath) => {
   const safeId = sanitizeId(serverId);
+  assertServerInactive(activeSessions, safeId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-  const worldDir = resolveSafePath(serverDir, 'world');
-
-  if (!sourcePath || !fs.existsSync(sourcePath)) {
-    return { success: false, message: 'Source world path does not exist.' };
-  }
-
-  try {
-    if (fs.existsSync(worldDir)) {
-      fs.rmSync(worldDir, { recursive: true, force: true });
-    }
-    if (sourcePath.toLowerCase().endsWith('.zip')) {
-      fs.mkdirSync(worldDir, { recursive: true });
-      const zip = new AdmZip(sourcePath);
-      zip.extractAllTo(worldDir, true);
-    } else {
-      fs.cpSync(sourcePath, worldDir, { recursive: true });
-    }
-    return { success: true, message: `Imported world into ${worldDir}` };
-  } catch (err) {
-    return { success: false, message: `World import failed: ${err.message}` };
-  }
+  return safeImportWorld(serverDir, sourcePath);
 });
 
 ipcMain.handle('world:export-save', async (_e, serverId) => {
   const safeId = sanitizeId(serverId);
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
-  const worldDir = resolveSafePath(serverDir, 'world');
-  if (!fs.existsSync(worldDir)) {
-    return { success: false, message: 'World folder does not exist yet.' };
-  }
   const exportsDir = path.join(DATA_DIR, 'exports');
-  fs.mkdirSync(exportsDir, { recursive: true });
-  const outPath = path.join(exportsDir, `${safeId}_world_${Date.now()}.zip`);
-  const zip = new AdmZip();
-  zip.addLocalFolder(worldDir, 'world');
-  zip.writeZip(outPath);
-  shell.showItemInFolder(outPath);
-  return { success: true, filePath: outPath };
+  const res = exportWorldArchive(serverDir, exportsDir, safeId);
+  if (res.success && res.filePath) {
+    shell.showItemInFolder(res.filePath);
+  }
+  return res;
 });
 
 // =========================================================================
@@ -2919,7 +3193,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.0b',
+              details: payload.details || 'ObsiForge v2.1.1b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },

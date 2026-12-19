@@ -1,4 +1,5 @@
 export interface UpdateInfo {
+  status: 'available' | 'current' | 'error';
   hasUpdate: boolean;
   currentVersion: string;
   latestVersion: string;
@@ -8,9 +9,10 @@ export interface UpdateInfo {
   downloadUrl: string;
   htmlUrl: string;
   checkedAt: number;
+  errorMessage?: string;
 }
 
-export const APP_CURRENT_VERSION = '2.1.0b';
+export const APP_CURRENT_VERSION = '2.1.1b';
 
 export class GitHubUpdaterService {
   private repo: string;
@@ -44,11 +46,17 @@ export class GitHubUpdaterService {
     }
 
     const parse = (v: string) => {
-      const isBeta = /b$|-beta/i.test(v);
-      const numeric = v.replace(/[^0-9.]/g, '');
-      const parts = numeric.split('.').map(p => parseInt(p, 10) || 0);
-      while (parts.length < 3) parts.push(0);
-      return { parts, isBeta };
+      const m = v.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$/);
+      const parts = [
+        parseInt(m?.[1] || '0', 10) || 0,
+        parseInt(m?.[2] || '0', 10) || 0,
+        parseInt(m?.[3] || '0', 10) || 0
+      ];
+      const suffix = (m?.[4] || '').trim().toLowerCase();
+      const isBeta = suffix.length > 0;
+      const preNumMatch = suffix.match(/(\d+)/);
+      const preNum = preNumMatch ? parseInt(preNumMatch[1], 10) : 0;
+      return { parts, isBeta, preNum };
     };
 
     const l = parse(cleanLatest);
@@ -59,11 +67,10 @@ export class GitHubUpdaterService {
       if (l.parts[i] < c.parts[i]) return false;
     }
 
-    // If numerical digits are identical (e.g. 1.0.0 vs 1.0.0b):
-    // Official release (1.0.0) is newer than the beta build (1.0.0b)
-    if (c.isBeta && !l.isBeta) {
-      return true;
-    }
+    // Same base X.Y.Z: stable > prerelease; higher prerelease number > lower
+    if (c.isBeta && !l.isBeta) return true;
+    if (!c.isBeta && l.isBeta) return false;
+    if (c.isBeta && l.isBeta) return l.preNum > c.preNum;
 
     return false;
   }
@@ -84,6 +91,7 @@ export class GitHubUpdaterService {
         if (res.status === 404) {
           // No releases published yet on repository
           const fallback: UpdateInfo = {
+            status: 'current',
             hasUpdate: false,
             currentVersion: APP_CURRENT_VERSION,
             latestVersion: APP_CURRENT_VERSION,
@@ -103,6 +111,7 @@ export class GitHubUpdaterService {
       const releases = await res.json();
       if (!Array.isArray(releases) || releases.length === 0) {
         const fallback: UpdateInfo = {
+          status: 'current',
           hasUpdate: false,
           currentVersion: APP_CURRENT_VERSION,
           latestVersion: APP_CURRENT_VERSION,
@@ -132,7 +141,7 @@ export class GitHubUpdaterService {
             if (sys?.platform) clientPlatform = sys.platform.toLowerCase();
             if (sys?.arch) clientArch = sys.arch.toLowerCase();
           }
-        } catch {}
+        } catch { }
 
         const candidates = clientPlatform === 'darwin'
           ? latestRelease.assets.filter((a: any) => /\.(dmg|zip)$/i.test(a.name || ''))
@@ -149,6 +158,7 @@ export class GitHubUpdaterService {
       }
 
       const result: UpdateInfo = {
+        status: hasUpdate ? 'available' : 'current',
         hasUpdate,
         currentVersion: APP_CURRENT_VERSION,
         latestVersion: latestTag.replace(/^v/i, ''),
@@ -165,15 +175,17 @@ export class GitHubUpdaterService {
     } catch (err: any) {
       console.warn('GitHub update check notice:', err.message);
       const fallback: UpdateInfo = {
+        status: 'error',
         hasUpdate: false,
         currentVersion: APP_CURRENT_VERSION,
         latestVersion: APP_CURRENT_VERSION,
-        releaseName: 'Current Release',
+        releaseName: 'Update Check Failed',
         releaseNotes: 'Unable to reach GitHub API. Check your internet connection or verify repository visibility.',
         publishedAt: new Date().toISOString(),
-        downloadUrl: `https://github.com/${this.repo}/releases`,
+        downloadUrl: '',
         htmlUrl: `https://github.com/${this.repo}`,
-        checkedAt: Date.now()
+        checkedAt: Date.now(),
+        errorMessage: err.message || 'Unable to reach update server.'
       };
       this.lastCheckResult = fallback;
       return fallback;

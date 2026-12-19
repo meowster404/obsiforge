@@ -78,7 +78,7 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
   const filteredServers = useMemo(() => {
     return servers.filter(s => {
       const svc = (s.hostService || 'local').toLowerCase();
-      if (activeFilter === 'online' && s.status !== 'running') return false;
+      if (activeFilter === 'online' && s.status !== 'running' && s.status !== 'starting') return false;
       if (activeFilter === 'cloud' && !['oci', 'aws', 'gcp', 'azure'].includes(svc)) return false;
       if (activeFilter === 'aternos' && svc !== 'aternos') return false;
       if (activeFilter === 'tailscale' && svc !== 'tailscale') return false;
@@ -250,7 +250,12 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
                             </div>
                           </td>
                           <td>
-                            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.name}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.name}</span>
+                              <span className={`status-badge ${isOnline ? 'status-online' : isStarting || s.status === 'stopping' ? 'status-starting' : 'status-stopped'}`} style={{ fontSize: '9.5px', padding: '1px 7px' }}>
+                                {isOnline ? 'RUNNING' : isStarting ? 'STARTING' : s.status === 'stopping' ? 'STOPPING' : 'STOPPED'}
+                              </span>
+                            </div>
                             <div className="text-muted" style={{ fontSize: '11px' }}>
                               {s.engine.toUpperCase()} · {s.mcVersion} {!s.onlineMode ? '· Cracked' : ''}
                             </div>
@@ -283,7 +288,7 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
                           </td>
                           <td onClick={(e) => e.stopPropagation()}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <span style={{ width: '7px', height: '7px', borderRadius: '999px', background: isOnline ? 'var(--primary)' : '#4b5563' }} />
+                              <span style={{ width: '7px', height: '7px', borderRadius: '999px', background: isOnline ? 'var(--primary)' : isStarting ? 'var(--secondary)' : '#4b5563' }} />
                               <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}>{address}</span>
                               <button
                                 type="button"

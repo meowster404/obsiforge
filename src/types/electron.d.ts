@@ -110,6 +110,7 @@ export interface WorldInfo {
 
 export interface McServerAPI {
   getSystemInfo: () => Promise<SystemInfo>;
+  checkPort: (port: number, excludeServerId?: string) => Promise<{ available: boolean; inUseByProcess: boolean; conflictServerName: string | null; reason: string; suggestedPort: number }>;
   getTailscaleStatus: () => Promise<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string }>;
   getStorageLocation: () => Promise<{ dataDir: string; defaultDataDir: string }>;
   chooseStorageLocation: () => Promise<{ success: boolean; cancelled?: boolean; dataDir?: string; migratedServers?: number; message?: string }>;
@@ -120,6 +121,7 @@ export interface McServerAPI {
 
   getServers: () => Promise<ServerConfig[]>;
   createServer: (config: Partial<ServerConfig> & { downloadEngine?: boolean; gamemode?: string; hardcore?: boolean; difficulty?: string; maxPlayers?: number; motd?: string; seed?: string }) => Promise<ServerConfig>;
+  cancelServerCreation: () => Promise<{ success: boolean }>;
   updateServer: (serverId: string, data: Partial<ServerConfig>) => Promise<ServerConfig | null>;
   deleteServer: (serverId: string) => Promise<boolean>;
   updateServerMcVersion: (serverId: string, targetMcVersion: string) => Promise<{ success: boolean; mcVersion?: string; javaPath?: string; javaMajor?: number; message?: string }>;

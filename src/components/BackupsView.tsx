@@ -69,8 +69,8 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
 
   const handleRestoreBackup = async (fileName: string) => {
     if (!server) return;
-    if (server.status === 'running') {
-      notifyError('Cannot restore while server is running. Stop the server first.');
+    if (server.status && server.status !== 'stopped') {
+      notifyError('Stop the server and wait for shutdown before restoring a backup.');
       return;
     }
     const ok = await customConfirm(`Restoring "${fileName}" will overwrite current world data. Proceed?`, {
@@ -267,7 +267,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
               className="cli-btn"
               onClick={async () => {
                 if (!server || !customWorldPath.trim()) return;
-                if (server.status === 'running') { notifyError('Stop the server before importing a world.'); return; }
+                if (server.status && server.status !== 'stopped') { notifyError('Stop the server and wait for shutdown before importing a world.'); return; }
                 const res = await window.mcServerAPI.importWorldSave(server.id, customWorldPath.trim());
                 setStatusMsg(res.success ? `Imported: ${res.message}` : `Error: ${res.message}`);
               }}
@@ -286,7 +286,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
                   style={{ padding: '3px 9px', fontSize: '11px' }}
                   onClick={async () => {
                     if (!server) return;
-                    if (server.status === 'running') { notifyError('Stop the server before importing a world.'); return; }
+                    if (server.status && server.status !== 'stopped') { notifyError('Stop the server and wait for shutdown before importing a world.'); return; }
                     const ok = await customConfirm(`Import singleplayer world "${save.name}" into this server?`, {
                       title: 'Import World',
                       confirmLabel: 'Import'

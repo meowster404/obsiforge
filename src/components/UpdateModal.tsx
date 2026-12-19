@@ -87,6 +87,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   };
 
   const hasUpdate = updateInfo?.hasUpdate || false;
+  const checkFailed = updateInfo?.status === 'error';
 
   return (
     <div style={{
@@ -134,12 +135,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               {hasUpdate ? (
                 <AlertCircle size={20} color="var(--accent)" />
+              ) : checkFailed ? (
+                <AlertTriangle size={20} color="var(--secondary)" />
               ) : (
                 <CheckCircle size={20} color="var(--primary)" />
               )}
               <div>
                 <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {hasUpdate ? `Update available: v${updateInfo?.latestVersion}` : 'ObsiForge is up to date'}
+                  {hasUpdate
+                    ? `Update available: v${updateInfo?.latestVersion}`
+                    : checkFailed
+                      ? 'Could not check for updates'
+                      : 'ObsiForge is up to date'}
                 </div>
                 <div className="text-muted" style={{ fontSize: '11.5px', marginTop: '2px' }}>
                   Current: <strong className="text-primary">v{APP_CURRENT_VERSION}</strong> · Channel: <strong className="text-amethyst">{APP_CURRENT_VERSION.endsWith('b') ? 'Public Beta' : 'Release'}</strong>
@@ -282,8 +289,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               <div>
                 Repository: <code>https://github.com/{gitHubUpdater.getRepo()}</code>
               </div>
-              <div style={{ marginTop: '4px', color: 'var(--primary)', fontWeight: 700 }}>
-                ✓ You are on the newest build. No update required.
+              <div style={{ marginTop: '4px', color: checkFailed ? 'var(--secondary)' : 'var(--primary)', fontWeight: 700 }}>
+                {checkFailed
+                  ? `⚠ Update check failed: ${updateInfo?.errorMessage || 'Network error'}`
+                  : '✓ You are on the newest build. No update required.'}
               </div>
             </div>
           )}

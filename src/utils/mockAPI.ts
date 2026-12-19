@@ -52,6 +52,13 @@ export function initializeMockAPIIfNeeded() {
         hostname: 'MAINFRAME-NODE-01',
         dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\terminal-mc-data'
       }),
+      checkPort: async (port) => ({
+        available: true,
+        inUseByProcess: false,
+        conflictServerName: null,
+        reason: '',
+        suggestedPort: port || 25565
+      }),
       getTailscaleStatus: async () => ({ installed: true, connected: true, ip: '100.64.0.10', platform: 'win32', installCommand: 'winget install --id Tailscale.Tailscale -e', message: 'Mock Tailscale is installed and connected.' }),
       getStorageLocation: async () => ({ dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data', defaultDataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data' }),
       chooseStorageLocation: async () => ({ success: true, dataDir: 'D:\\ObsiForgeData', migratedServers: mockServers.length, message: 'Mock storage migration completed.' }),
@@ -89,6 +96,7 @@ export function initializeMockAPIIfNeeded() {
         mockServers.push(s);
         return s;
       },
+      cancelServerCreation: async () => ({ success: true }),
       updateServer: async (id, data) => {
         const idx = mockServers.findIndex(s => s.id === id);
         if (idx !== -1) {

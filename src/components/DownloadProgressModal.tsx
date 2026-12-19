@@ -192,19 +192,37 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
           )}
 
           {/* Footer Control */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginTop: '4px' }}>
             {status === 'completed' ? (
-              <button className="cli-btn" style={{ fontWeight: 800, padding: '6px 16px' }} onClick={onClose}>
-                Ready — Close
-              </button>
+              <>
+                <span />
+                <button className="cli-btn" style={{ fontWeight: 700, padding: '6px 16px' }} onClick={onClose}>
+                  Ready — Close
+                </button>
+              </>
             ) : status === 'error' ? (
-              <button className="cli-btn cli-btn-danger" style={{ fontWeight: 800, padding: '6px 16px' }} onClick={onClose}>
-                Dismiss Error
-              </button>
+              <>
+                <span />
+                <button className="cli-btn cli-btn-danger" style={{ fontWeight: 700, padding: '6px 16px' }} onClick={onClose}>
+                  Dismiss Error
+                </button>
+              </>
             ) : (
-              <span className="text-muted" style={{ fontSize: '11px', fontStyle: 'italic' }}>
-                Please wait while the server binary is provisioned...
-              </span>
+              <>
+                <span className="text-muted" style={{ fontSize: '11px', fontStyle: 'italic' }}>
+                  Please wait while the server binary is provisioned...
+                </span>
+                <button
+                  type="button"
+                  className="cli-btn cli-btn-danger"
+                  style={{ padding: '5px 12px', fontSize: '11.5px' }}
+                  onClick={() => {
+                    window.mcServerAPI?.cancelServerCreation?.();
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
             )}
           </div>
         </div>

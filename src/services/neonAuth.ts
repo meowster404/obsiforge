@@ -289,9 +289,31 @@ class NeonAuthService {
   public async changePassword(oldPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
     if (!this.getCurrentUser()) return { success: false, message: 'No active session.' };
     try {
+      // Snapshot any encrypted cloud blobs encrypted with the old password before changing it
+      const oldKey = this.sessionMasterKey || oldPassword;
+      const decryptedBlobs: Array<{ name: string; plaintext: string }> = [];
+      if (this.isNeonConfigured() && oldKey) {
+        for (const blobName of ['oracle_cloud', 'servers_registry']) {
+          try {
+            const payload = await this.getConfigPayload(blobName);
+            if (payload && !payload.trimStart().startsWith('[')) {
+              const plaintext = await decryptSecret(payload, oldKey);
+              decryptedBlobs.push({ name: blobName, plaintext });
+            }
+          } catch {}
+        }
+      }
+
       const r = await this.api('POST', '/auth/password', { oldPassword, newPassword });
       if (r.ok && r.data.success) {
         this.sessionMasterKey = newPassword;
+        for (const blob of decryptedBlobs) {
+          try {
+            await this.putConfig(blob.name, blob.plaintext, newPassword);
+          } catch (reErr) {
+            console.warn(`Failed re-encrypting ${blob.name} after password change:`, reErr);
+          }
+        }
         return { success: true, message: r.data.message || 'Password updated successfully!' };
       }
       return { success: false, message: r.data.message || 'Error updating password.' };
