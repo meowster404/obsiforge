@@ -106,7 +106,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           <button
             type="button"
             onClick={onOpenUpdateModal}
-            title={hasUpdate ? 'Update Available (v2.1.2b)' : 'Software Updates'}
+            title={hasUpdate ? 'Update Available (v2.1.3b)' : 'Software Updates'}
             aria-label="Software Updates"
             style={railBtnStyle(Boolean(hasUpdate))}
           >
