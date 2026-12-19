@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConfig, CrashReport } from '../types/electron';
-import { RotateCw, CheckCircle, RefreshCw } from 'lucide-react';
+import { RotateCw, CheckCircle, RefreshCw, ShieldOff } from 'lucide-react';
 
 interface WatchdogViewProps {
   server: ServerConfig | null;
@@ -10,6 +10,8 @@ interface WatchdogViewProps {
 export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServerConfig }) => {
   const [crashReports, setCrashReports] = useState<CrashReport[]>([]);
   const [selectedReport, setSelectedReport] = useState<CrashReport | null>(null);
+  const [disabledMods, setDisabledMods] = useState<Record<string, boolean>>({});
+  const [disablingMod, setDisablingMod] = useState<string | null>(null);
 
   const loadCrashReports = useCallback(async () => {
     if (!server) return;
@@ -63,11 +65,18 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
         severity: 'CRITICAL'
       };
     }
-    if (content.includes('DEDICATED_SERVER') || content.includes('Negative index in crash report handler') || content.includes('net.minecraft.client')) {
+    if (content.includes('DEDICATED_SERVER') || content.includes('Negative index in crash report handler') || content.includes('net.minecraft.client') || content.includes('net/minecraft/client')) {
+      const modFileMatches = Array.from(content.matchAll(/Mod file:\s*[^\r\n]*[\\/]mods[\\/]([^\\/\r\n]+\.jar)/gi)).map(m => m[1]);
+      const uniqueMods = Array.from(new Set(modFileMatches));
       return {
-        cause: 'CLIENT_ONLY_MOD_ON_SERVER',
-        recommendation: 'A client-side-only mod (e.g. Sodium, Iris, or a rendering/HUD mod) is installed in /mods. Disable or delete client-only mods in Mods & Addons and restart.',
-        severity: 'CRITICAL'
+        cause: uniqueMods.length > 0
+          ? `CLIENT_ONLY_MOD_ON_SERVER (${uniqueMods.join(', ')})`
+          : 'CLIENT_ONLY_MOD_ON_SERVER',
+        recommendation: uniqueMods.length > 0
+          ? `Client-side-only mod(s) crashed on dedicated server: ${uniqueMods.join(', ')}. Disable or delete them in Mods & Addons and restart.`
+          : 'A client-side-only mod (e.g. Status Effect Bars, Sodium, Iris, or a rendering/HUD mod) is installed in /mods. Disable or delete client-only mods in Mods & Addons and restart.',
+        severity: 'CRITICAL',
+        offendingMods: uniqueMods
       };
     }
     if (content.includes('MixinApplyError') || content.includes('MixinException')) {
@@ -175,6 +184,34 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
                   <div style={{ fontSize: '11px', color: 'var(--text-primary)' }}>
                     <strong>ACTIONABLE FIX:</strong> {diagnosis.recommendation}
                   </div>
+                  {'offendingMods' in diagnosis && Array.isArray(diagnosis.offendingMods) && diagnosis.offendingMods.length > 0 && server && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}>
+                      {diagnosis.offendingMods.map((modFile) => {
+                        const isDone = Boolean(disabledMods[modFile]);
+                        const isBusy = disablingMod === modFile;
+                        return (
+                          <button
+                            key={modFile}
+                            disabled={isDone || isBusy}
+                            className={`cli-btn ${isDone ? 'cli-btn-muted' : ''}`}
+                            style={{ padding: '4px 10px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                            onClick={async () => {
+                              setDisablingMod(modFile);
+                              try {
+                                const ok = await window.mcServerAPI.toggleAddon(server.id, modFile, false);
+                                if (ok) setDisabledMods(prev => ({ ...prev, [modFile]: true }));
+                              } finally {
+                                setDisablingMod(null);
+                              }
+                            }}
+                          >
+                            <ShieldOff size={12} />
+                            {isDone ? `Disabled ${modFile}` : isBusy ? `Disabling ${modFile}...` : `Disable ${modFile}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>

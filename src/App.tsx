@@ -101,7 +101,7 @@ export const App: React.FC = () => {
           if (updated && window.mcServerAPI?.updateDiscordRpc) {
             window.mcServerAPI.updateDiscordRpc({
               active: status === 'running',
-              details: `ObsiForge v2.1.3b // ${updated.name}`,
+              details: `ObsiForge v2.1.4b // ${updated.name}`,
               state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
             }).catch(() => { });
           }
