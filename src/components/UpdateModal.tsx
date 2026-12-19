@@ -190,12 +190,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 </div>
                 <div style={{
                   padding: '10px 12px',
-                  background: '#040d04',
+                  background: 'var(--bg-input)',
                   border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-sm)',
                   maxHeight: '130px',
                   overflowY: 'auto',
                   fontSize: '11px',
-                  color: '#ccc',
+                  color: 'var(--text-primary)',
                   lineHeight: '1.5',
                   fontFamily: 'monospace',
                   whiteSpace: 'pre-wrap'
@@ -208,8 +209,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               {isDownloading ? (
                 <div style={{
                   padding: '12px 14px',
-                  background: '#040d04',
-                  border: '1px solid var(--cyan)',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--accent-border)',
+                  borderRadius: 'var(--radius-sm)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px'
@@ -227,17 +229,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   {/* Terminal Progress Bar */}
                   <div style={{
                     width: '100%',
-                    height: '14px',
-                    background: '#000',
-                    border: '1px solid #143314',
+                    height: '12px',
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '999px',
                     position: 'relative',
                     overflow: 'hidden'
                   }}>
                     <div style={{
                       width: `${downloadProgress.percent}%`,
                       height: '100%',
-                      background: 'linear-gradient(90deg, #00e5ff, #33ff00)',
-                      boxShadow: '0 0 10px rgba(51, 255, 0, 0.4)',
+                      borderRadius: '999px',
+                      background: 'linear-gradient(90deg, var(--accent), var(--accent-light))',
                       transition: 'width 0.2s ease'
                     }} />
                   </div>

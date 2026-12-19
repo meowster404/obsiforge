@@ -45,14 +45,14 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
     if (content.includes('java.lang.OutOfMemoryError')) {
       return {
         cause: 'HEAP_MEMORY_EXHAUSTED (OutOfMemoryError)',
-        recommendation: 'Increase maximum RAM allocation (-Xmx) in [CONFIG] -> [JAVA & RAM] from 4GB to 6GB or 8GB.',
+        recommendation: 'Increase maximum RAM allocation (-Xmx) in Config -> Java & Crossplay from 4GB to 6GB or 8GB.',
         severity: 'HIGH'
       };
     }
     if (content.includes('java.net.BindException') || content.includes('Address already in use')) {
       return {
         cause: 'PORT_CONFLICT (BindException)',
-        recommendation: 'Another server or application is already using port 25565. Change server-port in [CONFIG] or kill the conflicting process.',
+        recommendation: 'Another server or application is already using port 25565. Change server-port in Config or kill the conflicting process.',
         severity: 'CRITICAL'
       };
     }
@@ -135,8 +135,9 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
                   style={{
                     padding: '8px',
                     border: '1px solid',
-                    borderColor: selectedReport?.fileName === r.fileName ? 'var(--primary)' : '#143314',
-                    background: selectedReport?.fileName === r.fileName ? 'rgba(51, 255, 0, 0.05)' : 'transparent',
+                    borderRadius: 'var(--radius-sm)',
+                    borderColor: selectedReport?.fileName === r.fileName ? 'var(--accent-border)' : 'var(--border)',
+                    background: selectedReport?.fileName === r.fileName ? 'var(--accent-soft)' : 'transparent',
                     marginBottom: '6px',
                     cursor: 'pointer',
                     fontSize: '11px'
@@ -160,11 +161,11 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
           <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', flex: 1, gap: '12px', overflowY: 'auto' }}>
             {selectedReport && diagnosis ? (
               <>
-                <div style={{ background: '#1c1005', border: '1px solid var(--secondary)', padding: '10px' }}>
+                <div style={{ background: 'var(--secondary-soft)', border: '1px solid var(--secondary-border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
                   <div style={{ fontWeight: 800, fontSize: '12px', color: 'var(--secondary)', marginBottom: '4px' }}>
                     DIAGNOSED ROOT CAUSE: {diagnosis.cause}
                   </div>
-                  <div style={{ fontSize: '11px', color: '#fff' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-primary)' }}>
                     <strong>ACTIONABLE FIX:</strong> {diagnosis.recommendation}
                   </div>
                 </div>
@@ -174,11 +175,12 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
                     RAW CRASH REPORT LOG ({selectedReport.fileName}):
                   </div>
                   <pre style={{
-                    background: '#050705',
+                    background: 'var(--bg-input)',
                     border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
                     padding: '10px',
                     fontSize: '11px',
-                    color: '#ccc',
+                    color: 'var(--text-primary)',
                     overflowY: 'auto',
                     maxHeight: '320px',
                     margin: 0,

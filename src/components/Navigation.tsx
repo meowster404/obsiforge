@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Plus,
   Settings,
   Download,
   User
@@ -20,7 +19,7 @@ interface NavigationProps {
   onBackToHub: () => void;
   onOpenGlobalCloud: () => void;
   onSelectServer: (server: ServerConfig) => void;
-  onOpenCreateModal: () => void;
+  onOpenCreateModal?: () => void;
   onOpenAuthModal: () => void;
   onOpenUpdateModal?: () => void;
   onOpenAppSettings?: () => void;
@@ -31,7 +30,6 @@ interface NavigationProps {
 
 export const Navigation: React.FC<NavigationProps> = ({
   onBackToHub,
-  onOpenCreateModal,
   onOpenAuthModal,
   onOpenUpdateModal,
   onOpenAppSettings,
@@ -88,27 +86,6 @@ export const Navigation: React.FC<NavigationProps> = ({
         >
           <img src="./obsiforge-icon.svg" alt="ObsiForge" style={{ width: '24px', height: '24px' }} />
         </button>
-
-        <button
-          type="button"
-          onClick={onOpenCreateModal}
-          title="Create New Server"
-          aria-label="Create New Server"
-          style={{
-            width: '36px',
-            height: '36px',
-            borderRadius: '8px',
-            border: '1px solid var(--accent-border)',
-            background: 'var(--accent-soft)',
-            color: 'var(--amethyst)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer'
-          }}
-        >
-          <Plus size={18} />
-        </button>
       </div>
 
       {/* Bottom: App Settings, Updates, Operator Avatar */}
@@ -129,7 +106,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           <button
             type="button"
             onClick={onOpenUpdateModal}
-            title={hasUpdate ? 'Update Available (v2.0.0b)' : 'Software Updates'}
+            title={hasUpdate ? 'Update Available (v2.1.0b)' : 'Software Updates'}
             aria-label="Software Updates"
             style={railBtnStyle(Boolean(hasUpdate))}
           >

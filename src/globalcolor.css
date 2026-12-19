@@ -1,0 +1,52 @@
+/**
+ * ObsiForge Global Color Palette
+ * Edit these CSS custom properties to customize the entire application theme in one place.
+ */
+:root {
+  /* Surfaces (Neutral Slate-Charcoal) */
+  --bg-main: #0b0d12;
+  --bg-pane: #12151c;
+  --bg-elevated: #191d27;
+  --bg-input: #0e1117;
+  --bg-rail: #080a0e;
+
+  /* Typography (High-Contrast) */
+  --text-primary: #f1f5f9;
+  --muted-text: #94a3b8;
+  --subtle-text: #64748b;
+
+  /* Unified Brand Accent (Obsidian Indigo — overridden dynamically by AppPreferences presets) */
+  --accent: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-light: #a5b4fc;
+  --accent-soft: rgba(99, 102, 241, 0.14);
+  --accent-border: rgba(129, 140, 248, 0.38);
+
+  --amethyst: #a5b4fc;
+  --amethyst-soft: rgba(99, 102, 241, 0.12);
+  --amethyst-border: rgba(129, 140, 248, 0.35);
+
+  /* Balanced Semantic Status Colors */
+  --primary: #34d399;
+  --primary-soft: rgba(16, 185, 129, 0.12);
+  --primary-border: rgba(52, 211, 153, 0.35);
+
+  --secondary: #fbbf24;
+  --secondary-soft: rgba(245, 158, 11, 0.12);
+  --secondary-border: rgba(251, 191, 36, 0.35);
+
+  --cyan: #7dd3fc;
+  --cyan-soft: rgba(56, 189, 248, 0.12);
+  --cyan-border: rgba(125, 211, 252, 0.35);
+
+  --error: #fca5a5;
+  --error-strong: #ef4444;
+  --error-soft: rgba(239, 68, 68, 0.12);
+  --error-border: rgba(248, 113, 113, 0.38);
+
+  /* Borders & Hairlines */
+  --muted: #242a38;
+  --border: #242a38;
+  --border-subtle: #1b202b;
+  --border-strong: #333b4d;
+}

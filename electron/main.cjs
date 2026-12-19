@@ -35,6 +35,7 @@ if (!fs.existsSync(CONFIG_FILE)) {
 // Active Server Sessions
 // serverId -> { process, logs: [], status: 'stopped' | 'starting' | 'running' | 'stopping', statsTimer, watchdogRetries: 0 }
 const activeSessions = new Map();
+const serverLogBuffers = new Map();
 const autoBackupTimers = new Map();
 let playitProcess = null;
 let aternosWakeServer = null;
@@ -68,6 +69,27 @@ function sanitizeStdinCommand(input) {
   return input.replace(/[\r\n]+/g, ' ').trim();
 }
 
+function killProcessTree(pid) {
+  if (!pid) return;
+  if (os.platform() === 'win32') {
+    try {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 10000
+      });
+      return;
+    } catch {}
+  }
+  try {
+    // Children are spawned detached on POSIX so the whole process group can be killed.
+    if (os.platform() !== 'win32') process.kill(-pid, 'SIGKILL');
+    else process.kill(pid, 'SIGKILL');
+  } catch {
+    try { process.kill(pid, 'SIGKILL'); } catch {}
+  }
+}
+
 function loadServersConfig() {
   try {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8');
@@ -80,6 +102,174 @@ function loadServersConfig() {
 
 function saveServersConfig(data) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+function getRequiredJavaMajor(engine, mcVersion) {
+  if (engine === 'bedrock') return 0;
+  const raw = String(mcVersion || '').trim();
+  const snapMatch = raw.match(/^(\d{2})w\d{2}[a-z]?$/i);
+  if (snapMatch && Number(snapMatch[1]) >= 26) return 25;
+  const match = raw.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!match) return 21;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3] || 0);
+  // Year-based Minecraft versions (26.x+) target Java 25.
+  if (major >= 26) return 25;
+  if (minor > 20 || (minor === 20 && patch >= 5)) return 21;
+  if (minor === 17) return 16;
+  if (minor >= 18) return 17;
+  return 8;
+}
+
+function getJavaMajor(binPath) {
+  if (!binPath || !fs.existsSync(binPath)) return null;
+  try {
+    const res = spawnSync(binPath, ['-version'], { encoding: 'utf-8', timeout: 3500, windowsHide: true });
+    const out = (res.stdout || '') + (res.stderr || '');
+    const versionMatch = out.match(/(?:version|openjdk version)\s+"?([0-9._]+)/i);
+    if (!versionMatch) return null;
+    const versionStr = versionMatch[1];
+    if (versionStr.startsWith('1.')) return parseInt(versionStr.split('.')[1], 10);
+    return parseInt(versionStr.split('.')[0], 10);
+  } catch {
+    return null;
+  }
+}
+
+function findJavaBinInDir(dir) {
+  if (!dir || !fs.existsSync(dir)) return null;
+  const target = os.platform() === 'win32' ? 'java.exe' : 'java';
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name.toLowerCase() === target && path.basename(dir).toLowerCase() === 'bin') {
+      return full;
+    }
+    if (entry.isDirectory()) {
+      const found = findJavaBinInDir(full);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function removeServerRuntimeDir(serverId) {
+  const runtimeDir = path.join(DATA_DIR, 'runtimes', 'servers', sanitizeId(serverId));
+  if (fs.existsSync(runtimeDir)) {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+async function resolveRequiredJavaMajor(engine, mcVersion) {
+  const fallback = getRequiredJavaMajor(engine, mcVersion);
+  if (engine === 'bedrock' || !mcVersion) return fallback;
+  try {
+    const manifestUrl = process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+    const manifestRes = await axios.get(manifestUrl, { timeout: 15000 });
+    const targetId = /latest/i.test(String(mcVersion))
+      ? (manifestRes.data?.latest?.release || mcVersion)
+      : mcVersion;
+    const versionEntry = (manifestRes.data?.versions || []).find(v => v.id === targetId);
+    if (versionEntry?.url) {
+      const detailRes = await axios.get(versionEntry.url, { timeout: 15000 });
+      const major = Number(detailRes.data?.javaVersion?.majorVersion);
+      if (Number.isFinite(major) && major > 0) return major;
+    }
+  } catch {
+    // Offline or metadata unavailable: fall back to the built-in compatibility table.
+  }
+  return fallback;
+}
+
+async function installPortableJava(majorVersion = 21, options = {}) {
+  const requested = Number(majorVersion);
+  const ver = Number.isFinite(requested) && requested > 0 ? requested : 21;
+  const perServer = Boolean(options.serverId);
+  const runtimesDir = perServer
+    ? path.join(DATA_DIR, 'runtimes', 'servers', sanitizeId(options.serverId), `java-${ver}`)
+    : path.join(DATA_DIR, 'runtimes', `java-${ver}`);
+  fs.mkdirSync(runtimesDir, { recursive: true });
+
+  const existingJava = findJavaBinInDir(runtimesDir);
+  if (existingJava) {
+    return {
+      success: true,
+      javaPath: existingJava,
+      majorVersion: ver,
+      message: `Java ${ver}${perServer ? ' (dedicated for this server)' : ''} is already installed at ${existingJava}`
+    };
+  }
+
+  const arch = os.arch() === 'arm64' ? 'aarch64' : 'x64';
+  const platform = os.platform() === 'win32' ? 'windows' : (os.platform() === 'darwin' ? 'mac' : 'linux');
+  const ext = platform === 'windows' ? 'zip' : 'tar.gz';
+  const fileName = `temurin-${ver}.${ext}`;
+  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${ver}/ga/${platform}/${arch}/jdk/hotspot/normal/eclipse`;
+
+  const emitProgress = (status, extra = {}) => {
+    mainWindow?.webContents.send('download:progress', {
+      engine: `Java ${ver}`,
+      mcVersion: perServer ? 'server runtime' : '',
+      jarName: fileName,
+      status,
+      ...extra
+    });
+  };
+
+  try {
+    emitProgress('resolving', { percent: 0 });
+    const zipPath = path.join(runtimesDir, fileName);
+    let lastPercent = -2;
+    let lastReportedBytes = 0;
+    const res = await axios.get(apiUrl, {
+      responseType: 'arraybuffer',
+      maxRedirects: 5,
+      timeout: 240000,
+      onDownloadProgress: (progressEvent) => {
+        const loaded = Number(progressEvent.loaded) || 0;
+        const total = Number(progressEvent.total) || 0;
+        if (total > 0) {
+          const percent = Math.min(99, Math.round((loaded / total) * 100));
+          if (percent !== lastPercent) {
+            lastPercent = percent;
+            emitProgress('downloading', { downloadedBytes: loaded, totalBytes: total, percent });
+          }
+        } else if (lastReportedBytes === 0 || loaded - lastReportedBytes >= 5 * 1024 * 1024) {
+          lastReportedBytes = loaded;
+          emitProgress('downloading', { downloadedBytes: loaded, totalBytes: 0, percent: -1 });
+        }
+      }
+    });
+    emitProgress('downloading', { percent: 99, downloadedBytes: Number(res.data?.byteLength || 0), totalBytes: Number(res.data?.byteLength || 0) });
+    fs.writeFileSync(zipPath, Buffer.from(res.data));
+
+    if (ext === 'zip') {
+      const zip = new AdmZip(zipPath);
+      zip.extractAllTo(runtimesDir, true);
+      try { fs.unlinkSync(zipPath); } catch {}
+    } else {
+      spawnSync('tar', ['-xzf', zipPath, '-C', runtimesDir], { stdio: 'ignore' });
+      try { fs.unlinkSync(zipPath); } catch {}
+    }
+
+    const javaPath = findJavaBinInDir(runtimesDir);
+    if (!javaPath) {
+      emitProgress('error', { percent: 0, error: `Java ${ver} was downloaded but the java executable could not be found.` });
+      return { success: false, message: 'Portable JDK downloaded, but java executable could not be located.' };
+    }
+    emitProgress('completed', { percent: 100 });
+    return {
+      success: true,
+      javaPath,
+      majorVersion: ver,
+      message: `Portable Adoptium Java ${ver}${perServer ? ' installed for this server only' : ''} at ${javaPath}`
+    };
+  } catch (err) {
+    try { fs.rmSync(runtimesDir, { recursive: true, force: true }); } catch {}
+    emitProgress('error', { percent: 0, error: `Failed installing Java ${ver}: ${err.message}` });
+    return { success: false, message: `Failed installing portable Java ${ver}: ${err.message}` };
+  }
 }
 
 function scanJavaRuntimes(requiredMajor) {
@@ -222,9 +412,74 @@ app.whenReady().then(() => {
   });
 });
 
+let isQuittingApp = false;
+
+function cleanupAllBackgroundTimersAndProxies() {
+  for (const timer of autoBackupTimers.values()) {
+    try { clearInterval(timer); } catch {}
+  }
+  autoBackupTimers.clear();
+  if (playitProcess) {
+    try { killProcessTree(playitProcess.pid); } catch {}
+    playitProcess = null;
+  }
+  if (aternosWakeServer) {
+    try { aternosWakeServer.close(); } catch {}
+    aternosWakeServer = null;
+  }
+}
+
+function getLiveServerSessions() {
+  const live = [];
+  for (const [id, s] of activeSessions.entries()) {
+    if (s && s.process && !s.process.killed && s.process.exitCode === null) {
+      live.push({ id, session: s });
+    }
+  }
+  return live;
+}
+
+app.on('before-quit', (event) => {
+  if (isQuittingApp) return;
+  const live = getLiveServerSessions();
+  if (live.length === 0) {
+    isQuittingApp = true;
+    cleanupAllBackgroundTimersAndProxies();
+    return;
+  }
+
+  // Gracefully stop all local Minecraft server processes so none remain orphaned using CPU/RAM.
+  event.preventDefault();
+  isQuittingApp = true;
+
+  for (const { session } of live) {
+    session.stopRequested = true;
+    if (session.statsTimer) { clearInterval(session.statsTimer); session.statsTimer = null; }
+    if (session.stopTimer) { clearTimeout(session.stopTimer); session.stopTimer = null; }
+    if (session.watchdogTimer) { clearTimeout(session.watchdogTimer); session.watchdogTimer = null; }
+    try {
+      session.process.stdin?.write('stop\n');
+    } catch {}
+  }
+
+  const exitPromises = live.map(({ session }) => new Promise((resolve) => {
+    if (!session.process || session.process.exitCode !== null) return resolve();
+    session.process.once('close', () => resolve());
+    setTimeout(() => {
+      if (session.process && session.process.exitCode === null) {
+        killProcessTree(session.process.pid);
+      }
+      resolve();
+    }, 3500);
+  }));
+
+  Promise.all(exitPromises).finally(() => {
+    cleanupAllBackgroundTimersAndProxies();
+    app.exit(0);
+  });
+});
+
 app.on('window-all-closed', () => {
-  // Cloud Daemon Mode: Do NOT kill running servers when the desktop application window closes.
-  // The Minecraft server continues running 24/7 in the cloud / background daemon.
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -237,12 +492,27 @@ app.on('window-all-closed', () => {
 // System
 ipcMain.handle('storage:get-location', async () => ({ dataDir: DATA_DIR, defaultDataDir: DEFAULT_DATA_DIR }));
 ipcMain.handle('storage:choose-location', async () => {
-  if (activeSessions.size > 0) return { success: false, message: 'Stop all running servers before migrating storage. This prevents world corruption.' };
-  const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose ObsiForge server storage folder', properties: ['openDirectory', 'createDirectory'] });
+  const runningNames = [];
+  for (const [id, s] of activeSessions.entries()) {
+    if (s && s.process && !s.process.killed && s.process.exitCode === null && (s.status === 'running' || s.status === 'starting' || s.status === 'stopping')) {
+      runningNames.push(id);
+    }
+  }
+  if (runningNames.length > 0) {
+    return { success: false, message: 'Stop all running servers before migrating storage. This prevents world corruption.' };
+  }
+  const targetWindow = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+  const result = await dialog.showOpenDialog(targetWindow, {
+    title: 'Choose drive or folder for ObsiForgeData',
+    buttonLabel: 'Select Folder & Migrate',
+    properties: ['openDirectory', 'createDirectory']
+  });
   if (result.canceled || !result.filePaths?.[0]) return { success: false, cancelled: true };
   const destination = path.resolve(result.filePaths[0]);
   if (destination === DATA_DIR || destination.startsWith(DATA_DIR + path.sep)) return { success: false, message: 'Choose a folder outside the current ObsiForge data directory.' };
-  const nextDataDir = path.join(destination, 'ObsiForgeData');
+  const nextDataDir = path.basename(destination).toLowerCase() === 'obsiforgedata'
+    ? destination
+    : path.join(destination, 'ObsiForgeData');
   const nextServersDir = path.join(nextDataDir, 'servers');
   const nextConfigFile = path.join(nextDataDir, 'servers.json');
   try {
@@ -614,7 +884,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   fs.mkdirSync(path.join(serverDir, 'crash-reports'), { recursive: true });
 
   const jarName = 'server.jar';
-  const assignedTunnel = serverData.tunnelAddress || generateObsiForgeAddress(serverData.name);
+  const assignedTunnel = serverData.tunnelAddress || (serverData.networkAccess === 'playit' ? generateObsiForgeAddress(serverData.name) : '');
   const newServer = {
     id: serverId,
     name: serverData.name || 'TERMINAL_NODE_01',
@@ -637,6 +907,25 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
     created: Date.now()
   };
 
+  // Resolve "Latest Release (...)" to the concrete Minecraft version before choosing Java.
+  if (newServer.engine !== 'bedrock') {
+    if (!newServer.mcVersion || /latest/i.test(newServer.mcVersion)) {
+      try {
+        const manifestRes = await axios.get(process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+        newServer.mcVersion = manifestRes.data?.latest?.release || newServer.mcVersion;
+      } catch {}
+    }
+    const requiredJava = await resolveRequiredJavaMajor(newServer.engine, newServer.mcVersion);
+    const installedJava = await installPortableJava(requiredJava, { serverId });
+    if (!installedJava.success || !installedJava.javaPath) {
+      removeServerRuntimeDir(serverId);
+      try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
+      throw new Error(`Could not install Java ${requiredJava} for ${newServer.engine} ${newServer.mcVersion}: ${installedJava.message || 'download failed'}`);
+    }
+    newServer.javaPath = installedJava.javaPath;
+    newServer.javaMajor = requiredJava;
+  }
+
   // Automatically apply anti-cheat & anti-xray defenses
   applyAntiCheatAndHardening(serverDir, newServer.engine);
 
@@ -648,6 +937,7 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
       newServer.launchMode = installedEngine.launchMode;
       newServer.launchFile = installedEngine.launchFile;
     } catch (err) {
+      removeServerRuntimeDir(serverId);
       try { fs.rmSync(serverDir, { recursive: true, force: true }); } catch {}
       throw new Error(`Could not install ${newServer.engine} server software: ${err.message}`);
     }
@@ -656,6 +946,70 @@ ipcMain.handle('servers:create', async (_e, serverData) => {
   cfg.servers.push(newServer);
   saveServersConfig(cfg);
   return { ...newServer, status: 'stopped', serverDir };
+});
+
+ipcMain.handle('server:update-mc-version', async (_e, serverId, targetMcVersion) => {
+  const safeId = sanitizeId(serverId);
+  const session = activeSessions.get(safeId);
+  if (session && (session.process || session.status === 'running' || session.status === 'starting')) {
+    return { success: false, message: 'Stop the server before updating its Minecraft version.' };
+  }
+  const cfg = loadServersConfig();
+  const target = cfg.servers.find(s => s.id === safeId);
+  if (!target) return { success: false, message: 'Server not found.' };
+
+  let resolvedVersion = String(targetMcVersion || 'latest').trim();
+  if (target.engine !== 'bedrock' && (!resolvedVersion || /latest/i.test(resolvedVersion))) {
+    try {
+      const manifestRes = await axios.get(process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', { timeout: 15000 });
+      resolvedVersion = manifestRes.data?.latest?.release || resolvedVersion;
+    } catch (err) {
+      return { success: false, message: `Could not resolve latest Minecraft release: ${err.message}` };
+    }
+  }
+
+  const serverDir = resolveSafePath(SERVERS_DIR, safeId);
+  let nextJavaPath = target.javaPath;
+  let nextJavaMajor = target.javaMajor;
+
+  if (target.engine !== 'bedrock') {
+    const requiredJava = await resolveRequiredJavaMajor(target.engine, resolvedVersion);
+    const currentMajor = nextJavaPath && nextJavaPath !== 'java' ? getJavaMajor(nextJavaPath) : null;
+    if (currentMajor !== requiredJava) {
+      const installedJava = await installPortableJava(requiredJava, { serverId: safeId });
+      if (!installedJava.success || !installedJava.javaPath) {
+        return { success: false, message: `Could not install Java ${requiredJava}: ${installedJava.message || 'download failed'}` };
+      }
+      nextJavaPath = installedJava.javaPath;
+    }
+    nextJavaMajor = requiredJava;
+  }
+
+  const jarName = target.jarFile || 'server.jar';
+  const installedEngine = await downloadEngineJar(
+    serverDir,
+    jarName,
+    target.engine,
+    resolvedVersion,
+    nextJavaPath,
+    target.minRam || 2,
+    target.maxRam || 4
+  );
+
+  target.mcVersion = resolvedVersion;
+  target.javaPath = nextJavaPath;
+  target.javaMajor = nextJavaMajor;
+  target.launchMode = installedEngine.launchMode;
+  target.launchFile = installedEngine.launchFile;
+  saveServersConfig(cfg);
+
+  return {
+    success: true,
+    mcVersion: resolvedVersion,
+    javaPath: nextJavaPath,
+    javaMajor: nextJavaMajor,
+    message: `Updated ${target.name} (${target.engine}) to Minecraft ${resolvedVersion}.`
+  };
 });
 
 ipcMain.handle('server:apply-anticheat-shield', async (_e, serverId) => {
@@ -677,7 +1031,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     mainWindow?.webContents.send('download:progress', { status: 'resolving', engine, mcVersion, percent: 5 });
 
     const mojangManifestUrl = process.env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
-    const paperApiUrl = process.env.VITE_PAPER_API_URL || 'https://api.papermc.io/v2/projects/paper';
+    const paperApiUrl = process.env.VITE_PAPER_API_URL || 'https://fill.papermc.io/v3/projects/paper';
     const purpurApiUrl = process.env.VITE_PURPUR_API_URL || 'https://api.purpurmc.org/v2/purpur';
     const fabricMetaUrl = process.env.VITE_FABRIC_META_URL || 'https://meta.fabricmc.net/v2/versions';
 
@@ -694,16 +1048,21 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     let downloadUrl = null;
 
     if (engine === 'paper') {
+      const projRes = await axios.get(paperApiUrl);
+      const versionGroups = projRes.data?.versions || {};
+      const availableVersions = Array.isArray(versionGroups)
+        ? versionGroups
+        : Object.values(versionGroups).flat();
       let paperVersion = resolvedVersion;
-      try {
-        const projRes = await axios.get(paperApiUrl);
-        if (!projRes.data.versions.includes(paperVersion)) {
-          paperVersion = projRes.data.versions[projRes.data.versions.length - 1];
-        }
-      } catch {}
-      const buildsRes = await axios.get(`${paperApiUrl}/versions/${paperVersion}`);
-      const latestBuild = buildsRes.data.builds[buildsRes.data.builds.length - 1];
-      downloadUrl = `${paperApiUrl}/versions/${paperVersion}/builds/${latestBuild}/downloads/paper-${paperVersion}-${latestBuild}.jar`;
+      if (!availableVersions.includes(paperVersion)) {
+        paperVersion = availableVersions.find(v => !/-pre|-rc/i.test(String(v))) || availableVersions[0];
+      }
+      if (!paperVersion) throw new Error('PaperMC did not return any available server versions.');
+      const buildRes = await axios.get(`${paperApiUrl}/versions/${paperVersion}/builds/latest`);
+      const downloads = buildRes.data?.downloads || {};
+      const serverDownload = downloads['server:default'] || Object.values(downloads)[0];
+      downloadUrl = serverDownload?.url;
+      if (!downloadUrl) throw new Error(`PaperMC returned no server download for ${paperVersion}.`);
     } else if (engine === 'purpur') {
       downloadUrl = `${purpurApiUrl}/${resolvedVersion}/latest/download`;
     } else if (engine === 'fabric') {
@@ -766,7 +1125,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.0.0b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.0b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -776,8 +1135,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
     }
 
     if (!downloadUrl) {
-      // Fallback to Paper latest 1.21.1
-      downloadUrl = 'https://api.papermc.io/v2/projects/paper/versions/1.21.1/builds/118/downloads/paper-1.21.1-118.jar';
+      throw new Error(`Could not resolve a download URL for ${engine} ${resolvedVersion}.`);
     }
 
     mainWindow?.webContents.send('download:progress', {
@@ -873,12 +1231,13 @@ ipcMain.handle('servers:delete', async (_e, serverId) => {
   const backupTimer = autoBackupTimers.get(safeId);
   if (backupTimer) { clearInterval(backupTimer); autoBackupTimers.delete(safeId); }
   if (session?.process) {
+    session.stopRequested = true;
     session.status = 'stopping';
     try { session.process.stdin?.write('stop\n'); } catch {}
     await new Promise(resolve => {
       const child = session.process;
       if (!child || child.exitCode !== null) return resolve();
-      const timeout = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 12000);
+      const timeout = setTimeout(() => { killProcessTree(child.pid); resolve(); }, 12000);
       child.once('close', () => { clearTimeout(timeout); resolve(); });
     });
     activeSessions.delete(safeId);
@@ -887,6 +1246,11 @@ ipcMain.handle('servers:delete', async (_e, serverId) => {
     if (fs.existsSync(serverDir)) {
       fs.rmSync(serverDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 });
       if (fs.existsSync(serverDir)) throw new Error('Server folder still exists after deletion attempt.');
+    }
+    // Remove the dedicated Java runtime for this server as well.
+    const serverRuntimeDir = path.join(DATA_DIR, 'runtimes', 'servers', safeId);
+    if (fs.existsSync(serverRuntimeDir)) {
+      try { fs.rmSync(serverRuntimeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch {}
     }
     const cfg = loadServersConfig();
     cfg.servers = cfg.servers.filter(s => s.id !== safeId);
@@ -935,22 +1299,49 @@ function buildJvmArgs(server) {
 }
 
 function sendLog(serverId, line) {
-  const payload = { serverId, line, timestamp: Date.now() };
+  const safeId = sanitizeId(serverId);
+  const payload = { serverId: safeId, line, timestamp: Date.now() };
+  const buf = serverLogBuffers.get(safeId) || [];
+  buf.push(payload);
+  if (buf.length > 800) buf.splice(0, buf.length - 800);
+  serverLogBuffers.set(safeId, buf);
   mainWindow?.webContents.send('server:log', payload);
 }
+
+ipcMain.handle('server:get-logs', async (_e, serverId) => {
+  const safeId = sanitizeId(serverId);
+  return serverLogBuffers.get(safeId) || [];
+});
 
 function notifyStatus(serverId, status) {
   mainWindow?.webContents.send('server:status-changed', { serverId, status });
 }
 
-async function startServerProcess(serverId) {
+async function startServerProcess(serverId, options = {}) {
   const safeId = sanitizeId(serverId);
   const cfg = loadServersConfig();
   const server = cfg.servers.find(s => s.id === safeId);
   if (!server) throw new Error('Server not found');
 
-  if (activeSessions.has(safeId) && activeSessions.get(safeId).status === 'running') {
-    return { success: false, message: 'Server is already running' };
+  const existingSession = activeSessions.get(safeId);
+  if (existingSession && (existingSession.status === 'running' || existingSession.process)) {
+    return { success: false, message: existingSession.status === 'running' ? 'Server is already running' : 'Server is still stopping. Wait for it to finish or force kill it.' };
+  }
+
+  const previousSession = existingSession;
+  if (previousSession) {
+    if (previousSession.watchdogTimer) {
+      clearTimeout(previousSession.watchdogTimer);
+      previousSession.watchdogTimer = null;
+    }
+    if (previousSession.stopTimer) {
+      clearTimeout(previousSession.stopTimer);
+      previousSession.stopTimer = null;
+    }
+    if (previousSession.statsTimer) {
+      clearInterval(previousSession.statsTimer);
+      previousSession.statsTimer = null;
+    }
   }
 
   const serverDir = resolveSafePath(SERVERS_DIR, safeId);
@@ -988,10 +1379,33 @@ async function startServerProcess(serverId) {
   const jvmArgs = isBedrock || launchMode === 'script' ? [] : buildJvmArgs(server);
   let javaExec = isBedrock ? launchPath : (server.javaPath || 'java');
 
-  // Java is selected per server during creation. Do not silently substitute a
-  // different globally detected runtime for an older server's configured version.
-  if (!isBedrock && server.javaPath && server.javaPath !== 'java' && !fs.existsSync(server.javaPath)) {
-    return { success: false, message: `The configured Java runtime for this server is missing: ${server.javaPath}. Reinstall or select the correct Java version in server settings.` };
+  // Ensure this server runs on the Java major version required by its Minecraft version.
+  // Runtimes are stored in a dedicated per-server folder, never installed system-wide.
+  if (!isBedrock) {
+    const requiredMajor = options.forcedJavaMajor || await resolveRequiredJavaMajor(server.engine, server.mcVersion);
+    const configuredPath = server.javaPath && server.javaPath !== 'java' ? server.javaPath : null;
+    const configuredMajor = configuredPath ? getJavaMajor(configuredPath) : null;
+    if (configuredMajor !== requiredMajor) {
+      notifyStatus(safeId, 'starting');
+      sendLog(safeId, `[SYSTEM] Java ${requiredMajor} is required for ${server.engine} ${server.mcVersion}. Installing a dedicated Java ${requiredMajor} runtime for this server...`);
+      const installed = await installPortableJava(requiredMajor, { serverId: safeId });
+      if (!installed.success || !installed.javaPath) {
+        notifyStatus(safeId, 'stopped');
+        return { success: false, message: installed.message || `Could not install Java ${requiredMajor} for this server.` };
+      }
+      javaExec = installed.javaPath;
+      const cfgUpdate = loadServersConfig();
+      const target = cfgUpdate.servers.find(s => s.id === safeId);
+      if (target) {
+        target.javaPath = javaExec;
+        target.javaMajor = requiredMajor;
+        saveServersConfig(cfgUpdate);
+      }
+      server.javaPath = javaExec;
+      sendLog(safeId, `[SYSTEM] Dedicated Java ${requiredMajor} runtime ready: ${javaExec}`);
+    } else {
+      sendLog(safeId, `[SYSTEM] Using Java ${requiredMajor}: ${javaExec}`);
+    }
   }
 
   const session = {
@@ -999,7 +1413,12 @@ async function startServerProcess(serverId) {
     process: null,
     logs: [],
     statsTimer: null,
-    watchdogRetries: (activeSessions.get(safeId)?.watchdogRetries) || 0
+    stopTimer: null,
+    watchdogTimer: null,
+    stopRequested: false,
+    watchdogRetries: (activeSessions.get(safeId)?.watchdogRetries) || 0,
+    javaAutoUpgraded: Boolean(options.javaAutoUpgraded),
+    pendingJavaUpgradeMajor: null
   };
   activeSessions.set(safeId, session);
   notifyStatus(safeId, 'starting');
@@ -1019,12 +1438,19 @@ async function startServerProcess(serverId) {
       cwd: serverDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      detached: os.platform() !== 'win32',
       env: launchMode === 'script' && !isBedrock
-        ? { ...process.env, PATH: `${path.dirname(javaExec)}${path.delimiter}${process.env.PATH || ''}` }
+        ? {
+            ...process.env,
+            PATH: `${path.dirname(javaExec)}${path.delimiter}${process.env.PATH || ''}`,
+            JAVA_HOME: path.dirname(path.dirname(javaExec))
+          }
         : process.env
     });
 
     session.process = child;
+    // Prevent unhandled EPIPE errors if the process exits while writing stdin.
+    child.stdin?.on('error', () => {});
 
     // Push initial status log
     const startMsg = `[SYSTEM] Spawning Minecraft Server Process [PID: ${child.pid}] with ${jvmArgs.slice(0, 2).join(' ')}...`;
@@ -1047,6 +1473,15 @@ async function startServerProcess(serverId) {
       const lines = text.split(/\r?\n/).filter(Boolean);
       lines.forEach(line => {
         sendLog(safeId, `[STDERR] ${line}`);
+        if (!session.javaAutoUpgraded) {
+          const classVerMatch = line.match(/class file version (\d+)\.0/);
+          if (classVerMatch) {
+            const neededMajor = Number(classVerMatch[1]) - 44;
+            if (Number.isFinite(neededMajor) && neededMajor >= 8 && neededMajor <= 35) {
+              session.pendingJavaUpgradeMajor = neededMajor;
+            }
+          }
+        }
       });
     });
 
@@ -1054,19 +1489,45 @@ async function startServerProcess(serverId) {
 
     child.on('close', (code) => {
       sendLog(safeId, `[SYSTEM] Server process exited with code ${code}.`);
-      if (session.statsTimer) clearInterval(session.statsTimer);
+      if (session.statsTimer) {
+        clearInterval(session.statsTimer);
+        session.statsTimer = null;
+      }
+      if (session.stopTimer) {
+        clearTimeout(session.stopTimer);
+        session.stopTimer = null;
+      }
+      if (session.watchdogTimer) {
+        clearTimeout(session.watchdogTimer);
+        session.watchdogTimer = null;
+      }
       session.status = 'stopped';
       session.process = null;
-      notifyStatus(safeId, 'stopped');
+      if (activeSessions.get(safeId) === session) {
+        notifyStatus(safeId, 'stopped');
+      }
 
-      // Watchdog Auto-Restart check (only if process spawned successfully and crashed unexpectedly)
-      if (!session.spawnFailed && code !== 0 && server.autoRestart && session.watchdogRetries < 3) {
+      if (session.pendingJavaUpgradeMajor && !session.stopRequested && code !== 0 && activeSessions.get(safeId) === session) {
+        const upgradeMajor = session.pendingJavaUpgradeMajor;
+        sendLog(safeId, `[SYSTEM] Detected class file version ${upgradeMajor + 44}.0 (requires Java ${upgradeMajor}). Auto-upgrading server runtime and restarting...`);
+        startServerProcess(safeId, { javaAutoUpgraded: true, forcedJavaMajor: upgradeMajor }).catch(err => {
+          sendLog(safeId, `[SYSTEM ERROR] Auto-upgrade to Java ${upgradeMajor} failed: ${err.message}`);
+        });
+        return;
+      }
+
+      // Watchdog Auto-Restart check (only if process spawned successfully, crashed unexpectedly,
+      // was not manually stopped/killed, and this is still the active session).
+      if (!session.stopRequested && !session.spawnFailed && code !== 0 && server.autoRestart && session.watchdogRetries < 3) {
         session.watchdogRetries++;
         sendLog(safeId, `[WATCHDOG] Abnormal crash detected! Automatic restart scheduled in 5 seconds (Attempt ${session.watchdogRetries}/3)...`);
-        setTimeout(() => {
-          startServerProcess(safeId).catch(err => {
-            sendLog(safeId, `[WATCHDOG ERROR] Auto-restart failed: ${err.message}`);
-          });
+        session.watchdogTimer = setTimeout(() => {
+          session.watchdogTimer = null;
+          if (activeSessions.get(safeId) === session) {
+            startServerProcess(safeId).catch(err => {
+              sendLog(safeId, `[WATCHDOG ERROR] Auto-restart failed: ${err.message}`);
+            });
+          }
         }, 5000);
       }
     });
@@ -1085,7 +1546,7 @@ async function startServerProcess(serverId) {
 
     // Start resource monitoring timer
     session.statsTimer = setInterval(async () => {
-      if (child.pid && session.status === 'running') {
+      if (child.pid && session.process === child && session.status === 'running') {
         try {
           const stats = await pidusage(child.pid);
           mainWindow?.webContents.send('server:resource-stats', {
@@ -1115,21 +1576,45 @@ async function stopServerProcess(serverId) {
     return { success: true, message: 'Server is already stopped' };
   }
 
+  session.stopRequested = true;
+  if (session.watchdogTimer) {
+    clearTimeout(session.watchdogTimer);
+    session.watchdogTimer = null;
+  }
+  if (session.stopTimer) {
+    clearTimeout(session.stopTimer);
+    session.stopTimer = null;
+  }
   session.status = 'stopping';
   notifyStatus(safeId, 'stopping');
   sendLog(safeId, '[SYSTEM] Sending /stop command to Minecraft server...');
 
   try {
-    session.process.stdin.write('stop\n');
+    if (session.process.stdin && !session.process.stdin.destroyed) {
+      session.process.stdin.write('stop\n');
+    }
   } catch {}
 
   // Force kill fallback if not closed within 12 seconds
-  setTimeout(() => {
-    if (session.process && session.status === 'stopping') {
-      sendLog(safeId, '[WATCHDOG] Graceful shutdown timeout reached. Terminating process...');
-      try {
-        session.process.kill('SIGKILL');
-      } catch {}
+  session.stopTimer = setTimeout(() => {
+    session.stopTimer = null;
+    if (session.process && session.status === 'stopping' && activeSessions.get(safeId) === session) {
+      const pid = session.process.pid;
+      sendLog(safeId, '[WATCHDOG] Graceful shutdown timeout reached. Terminating process tree...');
+      killProcessTree(pid);
+      // Final safety cleanup if the close event does not fire promptly.
+      setTimeout(() => {
+        if (session.process && activeSessions.get(safeId) === session) {
+          session.process = null;
+          session.status = 'stopped';
+          if (session.statsTimer) {
+            clearInterval(session.statsTimer);
+            session.statsTimer = null;
+          }
+          sendLog(safeId, '[WATCHDOG] Process tree termination fallback completed.');
+          notifyStatus(safeId, 'stopped');
+        }
+      }, 2000);
     }
   }, 12000);
 
@@ -1145,23 +1630,65 @@ ipcMain.handle('server:stop', async (_e, serverId) => {
 });
 
 ipcMain.handle('server:restart', async (_e, serverId) => {
-  await stopServerProcess(serverId);
-  setTimeout(async () => {
-    await startServerProcess(serverId);
-  }, 4000);
-  return { success: true };
+  const safeId = sanitizeId(serverId);
+  const session = activeSessions.get(safeId);
+  if (session && session.process) {
+    await stopServerProcess(safeId);
+    const waitStart = Date.now();
+    while (Date.now() - waitStart < 16000) {
+      const current = activeSessions.get(safeId);
+      if (!current || !current.process) break;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    const stillRunning = activeSessions.get(safeId);
+    if (stillRunning && stillRunning.process) {
+      return { success: false, message: 'Could not stop the server process before restart. Use Force Kill and try again.' };
+    }
+  }
+  return await startServerProcess(safeId);
 });
 
 ipcMain.handle('server:kill', async (_e, serverId) => {
   const safeId = sanitizeId(serverId);
   const session = activeSessions.get(safeId);
-  if (session && session.process) {
-    try {
-      session.process.kill('SIGKILL');
-      session.status = 'stopped';
-      notifyStatus(safeId, 'stopped');
-      sendLog(safeId, '[SYSTEM] Process terminated with SIGKILL.');
-    } catch {}
+  if (!session || !session.process) {
+    return { success: true, message: 'Server is already stopped' };
+  }
+
+  session.stopRequested = true;
+  if (session.watchdogTimer) {
+    clearTimeout(session.watchdogTimer);
+    session.watchdogTimer = null;
+  }
+  if (session.stopTimer) {
+    clearTimeout(session.stopTimer);
+    session.stopTimer = null;
+  }
+  session.status = 'stopping';
+  notifyStatus(safeId, 'stopping');
+
+  const pid = session.process.pid;
+  sendLog(safeId, `[SYSTEM] Force killing process tree (PID: ${pid})...`);
+  killProcessTree(pid);
+
+  // Wait briefly for the close event so the process is fully dead before reporting success.
+  const waitStart = Date.now();
+  while (Date.now() - waitStart < 4000 && session.process) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+
+  if (session.process) {
+    // The OS did not report the close event in time; clean up the session state anyway.
+    if (session.statsTimer) {
+      clearInterval(session.statsTimer);
+      session.statsTimer = null;
+    }
+    session.process = null;
+    session.status = 'stopped';
+    notifyStatus(safeId, 'stopped');
+    sendLog(safeId, '[SYSTEM] Force kill completed (session reset).');
+  } else {
+    sendLog(safeId, '[SYSTEM] Process terminated forcefully.');
   }
   return { success: true };
 });
@@ -1174,7 +1701,11 @@ ipcMain.handle('server:send-command', async (_e, serverId, command) => {
   }
   const cleanCmd = sanitizeStdinCommand(command.startsWith('/') ? command.slice(1) : command);
   if (!cleanCmd) return { success: false, message: 'Command is empty' };
-  session.process.stdin.write(cleanCmd + '\n');
+  try {
+    session.process.stdin.write(cleanCmd + '\n');
+  } catch (err) {
+    return { success: false, message: `Could not send command: ${err.message}` };
+  }
   sendLog(safeId, `> ${cleanCmd}`);
   return { success: true };
 });
@@ -1933,13 +2464,17 @@ function buildMcDisconnectPacket(reasonText) {
 
 ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
   const listenPort = Number(config?.listenPort) || 25565;
-  const aternosHost = String(config?.aternosHost || '').trim();
-  const aternosPort = Number(config?.aternosPort) || 25565;
+  const serverId = config?.serverId ? sanitizeId(config.serverId) : '';
+  const cfg = loadServersConfig();
+  const linkedServer = serverId ? cfg.servers.find(s => s.id === serverId) : null;
+  const rawHost = String(config?.aternosHost || '').trim();
+  const aternosHost = rawHost || (linkedServer ? '127.0.0.1' : '');
+  const aternosPort = Number(config?.aternosPort) || linkedServer?.port || 25565;
   const aternosUrl = String(config?.aternosUrl || 'https://aternos.org/server/').trim();
   const wakeWebhookUrl = String(config?.wakeWebhookUrl || '').trim();
 
   if (!aternosHost) {
-    return { success: false, message: 'Aternos server host is required (e.g. myworld.aternos.me).' };
+    return { success: false, message: 'Enter an Aternos server address (e.g. myworld.aternos.me) or select a server first.' };
   }
 
   if (aternosWakeServer) {
@@ -1947,7 +2482,7 @@ ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
     aternosWakeServer = null;
   }
 
-  aternosWakeConfig = { listenPort, aternosHost, aternosPort, aternosUrl, wakeWebhookUrl };
+  aternosWakeConfig = { listenPort, serverId, aternosHost, aternosPort, aternosUrl, wakeWebhookUrl };
 
   return await new Promise((resolve) => {
     const server = net.createServer((clientSocket) => {
@@ -1957,7 +2492,7 @@ ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
       const upstream = net.createConnection({ host: aternosHost, port: aternosPort, timeout: 2200 }, () => {
         if (settled) return;
         settled = true;
-        sendAternosWakeLog(`Player (${remoteAddr}) connected -> Aternos instance ${aternosHost}:${aternosPort} is ONLINE, forwarding.`);
+        sendAternosWakeLog(`Player (${remoteAddr}) connected -> forwarding to ${aternosHost}:${aternosPort}.`);
         clientSocket.pipe(upstream);
         upstream.pipe(clientSocket);
       });
@@ -1970,7 +2505,19 @@ ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
         const now = Date.now();
         if (now - lastAternosWakeAt > 45000) {
           lastAternosWakeAt = now;
-          sendAternosWakeLog(`Join attempt from ${remoteAddr} while Aternos is offline -> triggering auto-wake!`);
+          sendAternosWakeLog(`Join attempt from ${remoteAddr} while server is offline -> starting server...`);
+
+          const isLocalTarget = aternosHost === '127.0.0.1' || aternosHost === 'localhost';
+          if (linkedServer) {
+            const session = activeSessions.get(linkedServer.id);
+            if (!session || session.status === 'stopped') {
+              sendAternosWakeLog(`Starting local server "${linkedServer.name}" automatically...`);
+              startServerProcess(linkedServer.id).catch((err) => {
+                sendAternosWakeLog(`Auto-start failed: ${err.message}`);
+              });
+            }
+          }
+
           if (wakeWebhookUrl && /^https?:\/\//i.test(wakeWebhookUrl)) {
             axios.post(wakeWebhookUrl, {
               event: 'aternos_wake',
@@ -1983,16 +2530,16 @@ ipcMain.handle('aternos:start-wake-proxy', async (_e, config) => {
             }).catch((err) => {
               sendAternosWakeLog(`Wake webhook error: ${err.message}`);
             });
-          } else if (/^https?:\/\//i.test(aternosUrl)) {
+          } else if (!isLocalTarget && /^https?:\/\//i.test(aternosUrl)) {
             shell.openExternal(aternosUrl).catch(() => {});
             sendAternosWakeLog(`Opened Aternos control panel (${aternosUrl}) to boot instance.`);
           }
         } else {
-          sendAternosWakeLog(`Join attempt from ${remoteAddr} -> Aternos wake already triggered recently, waiting for boot...`);
+          sendAternosWakeLog(`Join attempt from ${remoteAddr} -> server is already booting, please wait...`);
         }
 
         try {
-          clientSocket.write(buildMcDisconnectPacket('ObsiForge // Waking Aternos world... Please rejoin in ~30 seconds!'));
+          clientSocket.write(buildMcDisconnectPacket('ObsiForge // Starting server... Please rejoin in ~30 seconds!'));
         } catch {}
         setTimeout(() => {
           try { clientSocket.end(); } catch {}
@@ -2097,55 +2644,8 @@ try {
 // =========================================================================
 // JAVA RUNTIME MANAGEMENT (PORTABLE ADOPTIUM TEMURIN + WINGET)
 // =========================================================================
-ipcMain.handle('java:install-portable', async (_e, majorVersion = 21) => {
-  const ver = [8, 11, 16, 17, 21].includes(Number(majorVersion)) ? Number(majorVersion) : 21;
-  const runtimesDir = path.join(DATA_DIR, 'runtimes', `java-${ver}`);
-  fs.mkdirSync(runtimesDir, { recursive: true });
-
-  const arch = os.arch() === 'arm64' ? 'aarch64' : 'x64';
-  const platform = os.platform() === 'win32' ? 'windows' : (os.platform() === 'darwin' ? 'mac' : 'linux');
-  const ext = platform === 'windows' ? 'zip' : 'tar.gz';
-  const apiUrl = `https://api.adoptium.net/v3/binary/latest/${ver}/ga/${platform}/${arch}/jdk/hotspot/normal/eclipse`;
-
-  try {
-    const zipPath = path.join(runtimesDir, `temurin-${ver}.${ext}`);
-    const res = await axios.get(apiUrl, { responseType: 'arraybuffer', maxRedirects: 5, timeout: 120000 });
-    fs.writeFileSync(zipPath, Buffer.from(res.data));
-
-    if (ext === 'zip') {
-      const zip = new AdmZip(zipPath);
-      zip.extractAllTo(runtimesDir, true);
-      try { fs.unlinkSync(zipPath); } catch {}
-    } else {
-      spawnSync('tar', ['-xzf', zipPath, '-C', runtimesDir], { stdio: 'ignore' });
-      try { fs.unlinkSync(zipPath); } catch {}
-    }
-
-    // Locate bin/java.exe or bin/java inside extracted folder
-    const findJavaBin = (dir) => {
-      const target = os.platform() === 'win32' ? 'java.exe' : 'java';
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      for (const entry of entries) {
-        const full = path.join(dir, entry.name);
-        if (entry.isFile() && entry.name.toLowerCase() === target && path.basename(dir).toLowerCase() === 'bin') {
-          return full;
-        }
-        if (entry.isDirectory()) {
-          const found = findJavaBin(full);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
-
-    const javaPath = findJavaBin(runtimesDir);
-    if (!javaPath) {
-      return { success: false, message: 'Portable JDK downloaded, but java executable could not be located.' };
-    }
-    return { success: true, javaPath, message: `Portable Adoptium Java ${ver} installed at ${javaPath}` };
-  } catch (err) {
-    return { success: false, message: `Failed installing portable Java ${ver}: ${err.message}` };
-  }
+ipcMain.handle('java:install-portable', async (_e, majorVersion = 21, serverId = null) => {
+  return await installPortableJava(majorVersion, serverId ? { serverId } : {});
 });
 
 ipcMain.handle('java:install-winget', async () => {
@@ -2406,7 +2906,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.0.0b',
+              details: payload.details || 'ObsiForge v2.1.0b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },

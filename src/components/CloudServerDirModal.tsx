@@ -120,8 +120,9 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
             {/* Storage Architecture Overview */}
             <div style={{
               padding: '14px',
-              background: '#040d04',
+              background: 'var(--bg-elevated)',
               border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
               display: 'flex',
               flexDirection: 'column',
               gap: '10px'
@@ -148,9 +149,10 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                background: '#000',
+                background: 'var(--bg-input)',
                 padding: '8px 12px',
-                border: '1px solid #143314',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
                 marginTop: '4px'
               }}>
                 <span className="text-muted" style={{ fontSize: '11px', fontWeight: 700 }}>LOCAL_PATH:</span>
@@ -172,7 +174,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                   title="Open folder directly in Windows File Explorer"
                 >
                   <FolderOpen size={12} />
-                  <span>[ 📂 OPEN IN EXPLORER ]</span>
+                  <span>Open in Explorer</span>
                 </button>
               </div>
             </div>
@@ -180,23 +182,24 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
             {/* Why am I seeing this explanation box */}
             <div style={{
               padding: '14px',
-              background: '#071407',
+              background: 'var(--bg-elevated)',
               border: '1px dashed var(--border)',
+              borderRadius: 'var(--radius-sm)',
               fontSize: '12px',
               lineHeight: '1.6'
             }}>
-              <div style={{ fontWeight: 800, color: 'var(--primary)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ fontWeight: 800, color: 'var(--accent-light)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <HardDrive size={14} /> WHERE ARE MY SERVER FILES STORED?
               </div>
-              <p style={{ color: '#ccc', margin: '0 0 10px 0' }}>
+              <p style={{ color: 'var(--text-primary)', margin: '0 0 10px 0' }}>
                 You have not added Oracle Cloud API keys or an instance IP yet. Therefore, all server files (including your Minecraft world, player data, mods, and plugins) are stored <strong>locally on your computer</strong> inside the path shown above.
               </p>
-              <div style={{ background: '#020702', padding: '10px 14px', border: '1px solid #143314' }}>
+              <div style={{ background: 'var(--bg-input)', padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
                 <div style={{ fontWeight: 700, color: 'var(--cyan)', marginBottom: '4px' }}>
                   WANT 24/7 CLOUD HOSTING ON ORACLE CLOUD?
                 </div>
-                <div style={{ color: '#aaa', fontSize: '11px' }}>
-                  To migrate or deploy this server to an Oracle Cloud Always-Free 24/7 VM (4 OCPUs, 24GB RAM), open the <strong>[CLOUD NETWORK]</strong> tab or <strong>[SETTINGS]</strong> and insert your Oracle Cloud credentials. Once linked, remote cloud filesystem synchronization and direct SFTP commands will activate automatically.
+                <div className="text-muted" style={{ fontSize: '11px' }}>
+                  To migrate or deploy this server to an Oracle Cloud Always-Free 24/7 VM (4 OCPUs, 24GB RAM), open the <strong>Cloud Network</strong> tab or <strong>Settings</strong> and insert your Oracle Cloud credentials. Once linked, remote cloud filesystem synchronization and direct SFTP commands will activate automatically.
                 </div>
               </div>
             </div>
@@ -208,14 +211,14 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                 style={{ padding: '6px 16px', fontWeight: 800 }}
                 onClick={handleOpenLocalFolder}
               >
-                <FolderOpen size={13} /> [ OPEN IN WINDOWS FILE EXPLORER ]
+                <FolderOpen size={13} /> Open in File Explorer
               </button>
               <button
                 className="cli-btn cli-btn-muted"
                 style={{ padding: '6px 14px' }}
                 onClick={onClose}
               >
-                [ CLOSE ]
+                Close
               </button>
             </div>
           </div>
@@ -223,7 +226,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
           /* When OCI is Linked & Configured */
           <>
             {/* Cloud Metadata Banner */}
-            <div style={{ padding: '12px 16px', background: '#050c05', borderBottom: '1px solid var(--border)', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ padding: '12px 16px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                 <div>
                   <span className="text-muted">HOST INSTANCE: </span>
@@ -239,7 +242,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#000', padding: '6px 10px', border: '1px solid #143314', marginTop: '4px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-input)', padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', marginTop: '4px' }}>
                 <span className="text-muted">REMOTE_PATH:</span>
                 <code style={{ color: 'var(--primary)', flex: 1, overflowX: 'auto', whiteSpace: 'nowrap' }}>
                   {remoteDirPath}
@@ -282,8 +285,8 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                       <tr
                         key={i}
                         style={{
-                          borderBottom: '1px dashed #143314',
-                          background: selectedFile === f.name ? 'rgba(51, 255, 0, 0.08)' : 'transparent',
+                          borderBottom: '1px dashed var(--border)',
+                          background: selectedFile === f.name ? 'var(--accent-soft)' : 'transparent',
                           cursor: 'pointer'
                         }}
                         onClick={() => handleInspectFile(f.name)}
@@ -295,7 +298,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                             <File size={14} color="var(--cyan)" />
                           )}
                           <div>
-                            <strong style={{ color: f.type === 'folder' ? 'var(--primary)' : '#fff' }}>{f.name}</strong>
+                            <strong style={{ color: f.type === 'folder' ? 'var(--accent-light)' : 'var(--text-primary)' }}>{f.name}</strong>
                             <div className="text-muted" style={{ fontSize: '10px' }}>{f.description}</div>
                           </div>
                         </td>
@@ -310,7 +313,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                               handleInspectFile(f.name);
                             }}
                           >
-                            [ VIEW ]
+                            View
                           </button>
                         </td>
                       </tr>
@@ -321,9 +324,9 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
 
               {/* File Content Preview */}
               {selectedFile && (
-                <div style={{ display: 'flex', flexDirection: 'column', padding: '12px', background: '#020502' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', padding: '12px', background: 'var(--bg-elevated)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--primary)', fontWeight: 700 }}>
+                    <span style={{ fontSize: '11px', color: 'var(--accent-light)', fontWeight: 700 }}>
                       FILE PREVIEW: {selectedFile}
                     </span>
                     <button className="cli-btn cli-btn-muted" style={{ padding: '1px 5px', fontSize: '10px' }} onClick={() => setSelectedFile(null)}>
@@ -340,8 +343,8 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                       fontSize: '11px',
                       padding: '8px',
                       resize: 'none',
-                      background: '#000',
-                      color: 'var(--primary)'
+                      background: 'var(--bg-input)',
+                      color: 'var(--text-primary)'
                     }}
                     readOnly
                     value={fileContent}
@@ -351,7 +354,7 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
             </div>
 
             {/* SFTP / SSH Connection Bar */}
-            <div style={{ padding: '10px 16px', background: '#050c05', borderTop: '1px solid var(--border)', fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ padding: '10px 16px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border)', fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Terminal size={14} color="var(--primary)" />
                 <span className="text-muted">DIRECT SFTP COMMAND:</span>
@@ -365,14 +368,14 @@ export const CloudServerDirModal: React.FC<CloudServerDirModalProps> = ({
                   onClick={() => handleCopy(sftpCommand, 'sftp')}
                 >
                   {copiedKey === 'sftp' ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copiedKey === 'sftp' ? '[ COPIED SFTP ]' : '[ COPY SFTP ]'}</span>
+                  <span>{copiedKey === 'sftp' ? 'Copied SFTP' : 'Copy SFTP'}</span>
                 </button>
                 <button
                   className="cli-btn cli-btn-muted"
                   style={{ fontSize: '11px', padding: '4px 10px' }}
                   onClick={onClose}
                 >
-                  [ CLOSE ]
+                  Close
                 </button>
               </div>
             </div>

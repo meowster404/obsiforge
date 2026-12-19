@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { CheckCircle, AlertTriangle, Cpu, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, CheckCircle, AlertTriangle, Copy, Cpu, X } from 'lucide-react';
 
 export interface DownloadProgressState {
   isOpen: boolean;
@@ -23,6 +23,27 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
   onClose
 }) => {
   const { isOpen, status, engine, mcVersion, jarName, downloadedBytes = 0, totalBytes = 0, percent, error } = state;
+  const [copiedError, setCopiedError] = useState(false);
+
+  const handleCopyError = async () => {
+    const message = `ObsiForge engine download error\nEngine: ${engine} ${mcVersion}\nTime: ${new Date().toISOString()}\nError: ${error || 'An error occurred during binary acquisition.'}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = message;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopiedError(true);
+      window.setTimeout(() => setCopiedError(false), 1800);
+    } catch {}
+  };
 
   useEffect(() => {
     if (status === 'completed') {
@@ -73,7 +94,7 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
         {/* Content Body */}
         <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Target Metadata Card */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#050a06', border: '1px solid var(--border)', padding: '10px 14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 14px' }}>
             <div>
               <div style={{ fontSize: '10px', color: 'var(--muted-text)', fontWeight: 700 }}>TARGET ENGINE PAYLOAD:</div>
               <div style={{ fontSize: '14px', fontWeight: 900, color: 'var(--primary)', marginTop: '2px' }}>
@@ -105,25 +126,26 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
               </span>
             </div>
 
-            {/* Neon Bar Track */}
+            {/* Progress Bar Track */}
             <div style={{
               width: '100%',
-              height: '14px',
-              background: '#040805',
+              height: '12px',
+              background: 'var(--bg-input)',
               border: '1px solid var(--border)',
+              borderRadius: '999px',
               padding: '2px',
               position: 'relative',
               overflow: 'hidden'
             }}>
               <div style={{
                 height: '100%',
+                borderRadius: '999px',
                 width: `${displayPercent}%`,
-                background: status === 'error' 
-                  ? 'var(--error)' 
-                  : status === 'completed' 
-                    ? 'linear-gradient(90deg, #1f7a1f 0%, #33ff00 100%)' 
-                    : 'linear-gradient(90deg, #0088aa 0%, #00e5ff 100%)',
-                boxShadow: status === 'completed' ? '0 0 10px #33ff00' : '0 0 10px #00e5ff',
+                background: status === 'error'
+                  ? 'var(--error-strong)'
+                  : status === 'completed'
+                    ? 'var(--primary)'
+                    : 'linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%)',
                 transition: 'width 0.25s ease-out'
               }} />
             </div>
@@ -146,9 +168,19 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
 
           {/* Status Message or Error */}
           {status === 'error' && (
-            <div style={{ padding: '8px 12px', background: 'rgba(255, 51, 51, 0.12)', border: '1px solid var(--error)', color: 'var(--error)', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertTriangle size={14} />
-              <span>{error || 'An error occurred during binary acquisition.'}</span>
+            <div style={{ padding: '8px 12px', background: 'rgba(255, 51, 51, 0.12)', border: '1px solid var(--error)', color: 'var(--error)', fontSize: '11px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span style={{ flex: 1, wordBreak: 'break-word' }}>{error || 'An error occurred during binary acquisition.'}</span>
+              <button
+                type="button"
+                className="cli-btn cli-btn-muted"
+                style={{ padding: '2px 7px', fontSize: '10px', flexShrink: 0, color: copiedError ? 'var(--primary)' : 'var(--error)' }}
+                onClick={handleCopyError}
+                title="Copy this error message to share with an AI agent or developer"
+              >
+                {copiedError ? <Check size={11} /> : <Copy size={11} />}
+                {copiedError ? 'Copied!' : 'Copy'}
+              </button>
             </div>
           )}
 
@@ -163,11 +195,11 @@ export const DownloadProgressModal: React.FC<DownloadProgressModalProps> = ({
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
             {status === 'completed' ? (
               <button className="cli-btn" style={{ fontWeight: 800, padding: '6px 16px' }} onClick={onClose}>
-                [ CLOSE // READY ]
+                Ready — Close
               </button>
             ) : status === 'error' ? (
               <button className="cli-btn cli-btn-danger" style={{ fontWeight: 800, padding: '6px 16px' }} onClick={onClose}>
-                [ DISMISS ERROR ]
+                Dismiss Error
               </button>
             ) : (
               <span className="text-muted" style={{ fontSize: '11px', fontStyle: 'italic' }}>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ServerConfig } from '../types/electron';
 import { neonAuth, OciGuiConfig, CloudProvider, cleanMinecraftAddress } from '../services/neonAuth';
+import { getRequiredJavaMajor } from '../utils/javaVersion';
 import {
   Copy,
   Check,
@@ -26,17 +27,26 @@ import { customPrompt } from '../utils/dialog';
 interface CloudNetworkViewProps {
   server: ServerConfig | null;
   onConfigUpdated?: (config: OciGuiConfig) => void;
+  onServerUpdated?: (updated: Partial<ServerConfig>) => void | Promise<void>;
 }
 
 type HostTab = 'local' | CloudProvider | 'aternos';
 
-export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onConfigUpdated }) => {
+export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onConfigUpdated, onServerUpdated }) => {
   const [selectedHost, setSelectedHost] = useState<HostTab>(
     (server?.hostService === 'tailscale' ? 'local' : server?.hostService as HostTab) || 'local'
   );
   const [selectedNetworkAccess, setSelectedNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>(server?.networkAccess || (server?.hostService === 'tailscale' ? 'tailscale' : 'none'));
   const [tailscaleStatus, setTailscaleStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+
+  // Guided environment migration state
+  const currentServerHost: HostTab = (server?.hostService === 'tailscale' ? 'local' : server?.hostService as HostTab) || 'local';
+  const [migrationStep, setMigrationStep] = useState<1 | 2 | 3 | 4>(1);
+  const [migrationExportedPath, setMigrationExportedPath] = useState<string | null>(null);
+  const [exportingWorld, setExportingWorld] = useState(false);
+  const [deleteLocalAfterMigrate, setDeleteLocalAfterMigrate] = useState(false);
+  const [completingMigration, setCompletingMigration] = useState(false);
 
   const [ociConfig, setOciConfig] = useState<OciGuiConfig>({
     provider: 'oci',
@@ -124,6 +134,12 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     });
   }, [onConfigUpdated]);
 
+  const updateServerFields = async (patch: Partial<ServerConfig>) => {
+    if (!server) return;
+    if (onServerUpdated) await onServerUpdated(patch);
+    else await window.mcServerAPI.updateServer(server.id, patch);
+  };
+
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
@@ -135,10 +151,11 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     const success = await neonAuth.saveOciConfig(ociConfig);
     if (success) {
       if (onConfigUpdated) onConfigUpdated(ociConfig);
-      if (server && window.mcServerAPI?.updateServer) {
+      if (server) {
         const svc = selectedHost === 'local' ? 'local' : selectedHost;
-        await window.mcServerAPI.updateServer(server.id, {
+        await updateServerFields({
           hostService: svc as any,
+          networkAccess: selectedHost === 'local' ? selectedNetworkAccess : server.networkAccess,
           tunnelAddress: ociConfig.tunnelAddress || server.tunnelAddress
         });
       }
@@ -164,28 +181,29 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
 
   const handleStartAternosProxy = async () => {
     const rawAddr = cleanMinecraftAddress(ociConfig.aternosAddress);
-    if (!rawAddr) {
-      setStatusMsg({ type: 'error', text: 'Enter your Aternos server address (e.g. myworld.aternos.me) first.' });
+    if (!rawAddr && !server?.id) {
+      setStatusMsg({ type: 'error', text: 'Enter your Aternos server address (e.g. myworld.aternos.me) or select a local server first.' });
       return;
     }
-    const [host, portStr] = rawAddr.split(':');
-    const aternosPort = portStr ? parseInt(portStr, 10) || 25565 : 25565;
+    const [host, portStr] = rawAddr ? rawAddr.split(':') : ['127.0.0.1', String(server?.port || 25565)];
+    const aternosPort = portStr ? parseInt(portStr, 10) || 25565 : (server?.port || 25565);
     const listenPort = ociConfig.aternosWakePort || currentPort;
 
     const res = await window.mcServerAPI.startAternosWakeProxy({
       listenPort,
+      serverId: server?.id,
       aternosHost: host,
       aternosPort,
-      aternosUrl: ociConfig.aternosServerUrl || 'https://aternos.org/server/',
+      aternosUrl: 'https://aternos.org/server/',
       wakeWebhookUrl: ociConfig.aternosWakeWebhook || ''
     });
 
     if (res.success) {
       setAternosRunning(true);
       setOciConfig(prev => ({ ...prev, aternosAutoWakeEnabled: true }));
-      setStatusMsg({ type: 'success', text: `Aternos Wake-on-Join proxy active on :${listenPort} -> ${host}:${aternosPort}` });
+      setStatusMsg({ type: 'success', text: `Wake-on-Join proxy active on :${listenPort} -> ${host}:${aternosPort}` });
     } else {
-      setStatusMsg({ type: 'error', text: res.message || 'Failed to start Aternos Wake-on-Join proxy.' });
+      setStatusMsg({ type: 'error', text: res.message || 'Failed to start Wake-on-Join proxy.' });
     }
   };
 
@@ -204,6 +222,9 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
   ];
 
   const currentPort = ociConfig.instancePort || server?.port || 25565;
+  const requiredJavaMajor = server && server.engine !== 'bedrock'
+    ? getRequiredJavaMajor(server.mcVersion)
+    : 21;
   const generatedIptablesCommand = `sudo iptables -I INPUT 1 -p tcp --dport ${currentPort} -j ACCEPT && sudo iptables -I INPUT 1 -p udp --dport ${currentPort} -j ACCEPT && sudo netfilter-persistent save`;
   const awsSgCommand = `aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol tcp --port ${currentPort} --cidr 0.0.0.0/0 && aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol udp --port ${currentPort} --cidr 0.0.0.0/0`;
   const gcpFirewallCommand = `gcloud compute firewall-rules create obsiforge-mc-${currentPort} --project=${ociConfig.gcpProjectId || 'YOUR_PROJECT_ID'} --allow=tcp:${currentPort},udp:${currentPort} --direction=INGRESS --source-ranges=0.0.0.0/0`;
@@ -211,13 +232,19 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
 
   const generatedFullBashScript = `#!/bin/bash
 set -e
-echo "Initiating ObsiForge 24/7 Minecraft Node setup (Port ${currentPort})..."
+echo "Initiating ObsiForge 24/7 Minecraft Node setup (Port ${currentPort}, Java ${requiredJavaMajor})..."
 sudo apt update && sudo apt install -y wget curl gnupg iptables-persistent ufw
-if ! command -v java &> /dev/null; then
+REQUIRED_JAVA=${requiredJavaMajor}
+CURRENT_JAVA=$(java -version 2>&1 | awk -F '"' '/version/ {print $2}' | awk -F. '{print ($1=="1"?$2:$1)}' || echo "0")
+if ! command -v java &> /dev/null || [ "\${CURRENT_JAVA:-0}" -ne "$REQUIRED_JAVA" ]; then
   sudo mkdir -p /etc/apt/keyrings
-  wget -O - https://packages.adoptium.net/artifactory/api/gpg/key/public | sudo tee /etc/apt/keyrings/adoptium.asc
-  echo "deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list
-  sudo apt update && sudo apt install -y temurin-21-jdk
+  wget -O - https://packages.adoptium.net/artifactory/api/gpg/key/public | sudo tee /etc/apt/keyrings/adoptium.asc > /dev/null
+  echo "deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | sudo tee /etc/apt/sources.list.d/adoptium.list > /dev/null
+  sudo apt update && sudo apt install -y temurin-\${REQUIRED_JAVA}-jdk
+fi
+JAVA_BIN="/usr/lib/jvm/temurin-\${REQUIRED_JAVA}-jdk-$(dpkg --print-architecture)/bin/java"
+if [ ! -x "$JAVA_BIN" ]; then
+  JAVA_BIN=$(command -v java)
 fi
 ${generatedIptablesCommand}
 sudo mkdir -p /home/ubuntu/obsiforge/servers/active
@@ -228,7 +255,7 @@ After=network.target
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/obsiforge/servers/active
-ExecStart=/usr/bin/java -Xms${ociConfig.allocatedRamGb && ociConfig.allocatedRamGb > 4 ? Math.floor(ociConfig.allocatedRamGb / 2) : 2}G -Xmx${ociConfig.allocatedRamGb || 20}G -XX:+UseG1GC -jar server.jar nogui
+ExecStart=\${JAVA_BIN} -Xms${ociConfig.allocatedRamGb && ociConfig.allocatedRamGb > 4 ? Math.floor(ociConfig.allocatedRamGb / 2) : 2}G -Xmx${ociConfig.allocatedRamGb || 20}G -XX:+UseG1GC -jar server.jar nogui
 Restart=always
 RestartSec=10
 [Install]
@@ -328,66 +355,325 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
         </div>
       )}
 
-      {/* Compact Scoped Hosting Provider Header */}
-      <div className="cli-pane" style={{ padding: '12px 16px', flexShrink: 0, display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <ProviderIcon provider={selectedHost} size={18} />
+      {/* Visual Hosting Environment Selector */}
+      <div className="cli-pane" style={{ padding: '14px 16px', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
           <div>
-            <div style={{ fontSize: '13px', fontWeight: 600 }}>
-              {selectedHost === 'oci' ? 'Oracle Cloud (OCI)' :
-               selectedHost === 'aws' ? 'AWS EC2' :
-               selectedHost === 'gcp' ? 'Google Cloud (GCP)' :
-               selectedHost === 'azure' ? 'Microsoft Azure' :
-               selectedHost === 'aternos' ? 'Aternos Auto-Wake' :
-               'Local Host'}
+            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Hosting Environment &amp; Migration
             </div>
             <div className="text-muted" style={{ fontSize: '11.5px' }}>
-              Showing network &amp; host configuration for this server
+              Select where this server runs. Choosing a different environment opens the guided migration steps below.
             </div>
           </div>
+          {server && (
+            <span className="status-badge status-online">
+              Current: {
+                currentServerHost === 'oci' ? 'Oracle OCI' :
+                currentServerHost === 'aws' ? 'AWS EC2' :
+                currentServerHost === 'gcp' ? 'Google GCP' :
+                currentServerHost === 'azure' ? 'Azure VM' :
+                currentServerHost === 'aternos' ? 'Aternos' : 'Local Host'
+              }
+            </span>
+          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span className="text-muted" style={{ fontSize: '11.5px' }}>Host:</span>
-          <select
-            className="cli-select"
-            value={selectedHost}
-            onChange={(e) => {
-              const next = e.target.value as HostTab;
-              setSelectedHost(next);
-              if (server && window.mcServerAPI?.updateServer) {
-                window.mcServerAPI.updateServer(server.id, { hostService: next as any });
-              }
-            }}
-          >
-            <option value="local">Local Host</option>
-            <option value="oci">Oracle OCI</option>
-            <option value="aws">AWS EC2</option>
-            <option value="gcp">Google GCP</option>
-            <option value="azure">Azure VM</option>
-            <option value="aternos">Aternos Auto-Wake</option>
-          </select>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+          {([
+            { id: 'local', label: 'Local Host', hint: 'Run on this PC' },
+            { id: 'oci', label: 'Oracle OCI', hint: 'Free 24/7 ARM VM' },
+            { id: 'aws', label: 'AWS EC2', hint: 'Amazon Cloud VM' },
+            { id: 'gcp', label: 'Google GCP', hint: 'Google Cloud VM' },
+            { id: 'azure', label: 'Azure VM', hint: 'Microsoft Azure' },
+            { id: 'aternos', label: 'Aternos', hint: 'Auto-Wake Proxy' }
+          ] as Array<{ id: HostTab; label: string; hint: string }>).map((env) => {
+            const isSelected = selectedHost === env.id;
+            const isCurrent = Boolean(server) && currentServerHost === env.id;
+            return (
+              <button
+                key={env.id}
+                type="button"
+                onClick={() => {
+                  setSelectedHost(env.id);
+                  setMigrationStep(1);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: isSelected ? '1px solid var(--accent-border)' : '1px solid var(--border)',
+                  background: isSelected ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'border-color 150ms ease, background 150ms ease'
+                }}
+              >
+                <ProviderIcon provider={env.id} size={18} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{env.label}</span>
+                    {isCurrent && (
+                      <span style={{ fontSize: '9px', color: 'var(--primary)', fontWeight: 700 }}>ACTIVE</span>
+                    )}
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '10.5px' }}>{env.hint}</div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
+      {/* Guided 4-Step Migration Workflow when target differs from server's current host */}
+      {server && selectedHost !== currentServerHost && (
+        <div className="cli-pane" style={{ borderColor: 'var(--accent-border)', flexShrink: 0 }}>
+          <div className="cli-pane-header">
+            <span style={{ color: 'var(--text-primary)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Zap size={14} color="var(--accent-light)" />
+              Guided Migration: {currentServerHost.toUpperCase()} → {selectedHost.toUpperCase()}
+            </span>
+            <button
+              type="button"
+              className="cli-btn cli-btn-muted"
+              style={{ padding: '2px 8px', fontSize: '10.5px' }}
+              onClick={() => {
+                setSelectedHost(currentServerHost);
+                setMigrationStep(1);
+              }}
+            >
+              Cancel Migration
+            </button>
+          </div>
+          <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {/* Step Indicator */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+              {[
+                { step: 1 as const, title: '1. Configure Target' },
+                { step: 2 as const, title: '2. Export & Transfer' },
+                { step: 3 as const, title: '3. Provision & Setup' },
+                { step: 4 as const, title: '4. Switch & Cleanup' }
+              ].map((s) => (
+                <button
+                  key={s.step}
+                  type="button"
+                  onClick={() => setMigrationStep(s.step)}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: migrationStep === s.step ? '1px solid var(--accent-border)' : '1px solid var(--border)',
+                    background: migrationStep === s.step ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    color: migrationStep === s.step ? 'var(--text-primary)' : 'var(--muted-text)',
+                    fontSize: '11.5px',
+                    fontWeight: migrationStep === s.step ? 700 : 500,
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  {s.title}
+                </button>
+              ))}
+            </div>
+
+            {migrationStep === 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', background: 'var(--bg-elevated)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '12px', color: 'var(--muted-text)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>Step 1:</strong> Fill in your {selectedHost.toUpperCase()} settings in the panel below, then continue.
+                </div>
+                <button type="button" className="cli-btn" onClick={async () => { await handleSaveOciConfig(); setMigrationStep(2); }}>
+                  Save &amp; Next: Export Files →
+                </button>
+              </div>
+            )}
+
+            {migrationStep === 2 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-elevated)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '12px', color: 'var(--muted-text)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>Step 2:</strong> Export a world &amp; server snapshot before switching environments so your progress is safe.
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="cli-btn cli-btn-secondary"
+                    disabled={exportingWorld}
+                    onClick={async () => {
+                      if (!server) return;
+                      setExportingWorld(true);
+                      try {
+                        const res = await window.mcServerAPI.exportWorldSave(server.id);
+                        if (res.success && res.filePath) {
+                          setMigrationExportedPath(res.filePath);
+                          setStatusMsg({ type: 'success', text: `World backup exported to: ${res.filePath}` });
+                        } else {
+                          const bk = await window.mcServerAPI.createBackup(server.id, 'pre-migration');
+                          if (bk.success) {
+                            setMigrationExportedPath(bk.fileName);
+                            setStatusMsg({ type: 'success', text: `Backup created: ${bk.fileName}` });
+                          }
+                        }
+                      } finally {
+                        setExportingWorld(false);
+                      }
+                    }}
+                  >
+                    <Download size={13} /> {exportingWorld ? 'Exporting...' : 'Export World Backup (.zip)'}
+                  </button>
+                  <button type="button" className="cli-btn" onClick={() => setMigrationStep(3)}>
+                    Next: Setup Target →
+                  </button>
+                </div>
+                {migrationExportedPath && (
+                  <div className="text-primary" style={{ fontSize: '11.5px' }}>
+                    Exported: <code>{migrationExportedPath}</code>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {migrationStep === 3 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-elevated)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '12px', color: 'var(--muted-text)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>Step 3:</strong> Provision your {selectedHost.toUpperCase()} environment (installs Java {requiredJavaMajor}, opens port {currentPort}, and configures the server).
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {['oci', 'aws', 'gcp', 'azure'].includes(selectedHost) && (
+                    <button type="button" className="cli-btn cli-btn-secondary" onClick={handleDownloadSetupScript}>
+                      <Download size={13} /> Download Setup Script (Java {requiredJavaMajor})
+                    </button>
+                  )}
+                  {selectedHost === 'aternos' && (
+                    <button type="button" className="cli-btn cli-btn-secondary" onClick={() => window.mcServerAPI.openExternalUrl('https://aternos.org/create/')}>
+                      <ExternalLink size={13} /> Open Aternos Server Setup
+                    </button>
+                  )}
+                  <button type="button" className="cli-btn" onClick={() => setMigrationStep(4)}>
+                    Next: Switch &amp; Cleanup →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {migrationStep === 4 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-elevated)', padding: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '12px', color: 'var(--muted-text)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>Step 4:</strong> Switch this server to <strong>{selectedHost.toUpperCase()}</strong> and optionally remove the old local server files.
+                </div>
+                {currentServerHost === 'local' && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={deleteLocalAfterMigrate}
+                      onChange={(e) => setDeleteLocalAfterMigrate(e.target.checked)}
+                    />
+                    <span>Delete local server files from this PC after migration (recommended once backed up)</span>
+                  </label>
+                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="cli-btn"
+                    disabled={completingMigration}
+                    onClick={async () => {
+                      if (!server) return;
+                      setCompletingMigration(true);
+                      try {
+                        await handleSaveOciConfig();
+                        if (deleteLocalAfterMigrate && currentServerHost === 'local') {
+                          await window.mcServerAPI.deleteServer(server.id);
+                          setStatusMsg({ type: 'success', text: `Migrated to ${selectedHost.toUpperCase()} and removed local server files.` });
+                        } else {
+                          await updateServerFields({
+                            hostService: selectedHost as any,
+                            ...(ociConfig.tunnelAddress ? { tunnelAddress: cleanMinecraftAddress(ociConfig.tunnelAddress) } : {})
+                          });
+                          setStatusMsg({ type: 'success', text: `Server switched to ${selectedHost.toUpperCase()} successfully.` });
+                        }
+                        setMigrationStep(1);
+                      } catch (err: any) {
+                        notifyError(`Migration error: ${err.message || err}`);
+                      } finally {
+                        setCompletingMigration(false);
+                      }
+                    }}
+                  >
+                    <Check size={13} /> {completingMigration ? 'Applying...' : `Complete Migration to ${selectedHost.toUpperCase()}`}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {selectedHost === 'local' && (
-        <div className="cli-pane" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <label style={{ fontSize: '12px', fontWeight: 600 }}>Network access</label>
-          <select className="cli-select" value={selectedNetworkAccess} onChange={e => {
-            const next = e.target.value as 'none' | 'tailscale' | 'playit';
-            setSelectedNetworkAccess(next);
-            if (server) window.mcServerAPI.updateServer(server.id, { networkAccess: next, hostService: 'local' });
-          }}>
-            <option value="none">Local network only</option>
-            <option value="tailscale">Tailscale</option>
-            <option value="playit">Playit.gg tunnel</option>
-          </select>
-          <span className="text-muted" style={{ fontSize: '11px' }}>Select one connection method; hosting remains Local.</span>
+        <div className="cli-pane" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px', flexShrink: 0 }}>
+          <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+            How players connect to this Local Server
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+            {([
+              { id: 'none', label: 'Local Network Only', desc: 'Same Wi-Fi / LAN or localhost' },
+              { id: 'tailscale', label: 'Tailscale VPN', desc: 'Private encrypted mesh for friends' },
+              { id: 'playit', label: 'Playit.gg Public Tunnel', desc: 'Public domain without port forwarding' }
+            ] as const).map((opt) => {
+              const active = selectedNetworkAccess === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedNetworkAccess(opt.id);
+                    updateServerFields({ networkAccess: opt.id, hostService: 'local' });
+                  }}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: active ? '1px solid var(--accent-border)' : '1px solid var(--border)',
+                    background: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    textAlign: 'left',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 700 }}>{opt.label}</div>
+                  <div className="text-muted" style={{ fontSize: '11px', marginTop: '2px' }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Local network only: show only local hosting details */}
+      {selectedHost === 'local' && selectedNetworkAccess === 'none' && (
+        <div className="cli-pane" style={{ padding: '14px 16px', gap: '10px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <div style={{ fontSize: '13px', fontWeight: 600 }}>Local Network Hosting</div>
+              <div className="text-muted" style={{ fontSize: '12px' }}>
+                Players on this PC or the same local network can connect with <code>localhost:{currentPort}</code> or this PC's LAN IP. Use UPnP only if you want to open the router port for players outside your network.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="cli-btn cli-btn-muted"
+              onClick={async () => {
+                setStatusMsg({ type: 'info', text: `Attempting UPnP router port forward for TCP/UDP ${currentPort}...` });
+                const res = await window.mcServerAPI.forwardPortUpnp(currentPort);
+                setStatusMsg({ type: res.success ? 'success' : 'error', text: res.message || 'UPnP finished.' });
+              }}
+            >
+              <Zap size={13} /> UPnP Auto-Forward :{currentPort}
+            </button>
+          </div>
         </div>
       )}
 
       {/* Tailscale-only Server View */}
-      {selectedNetworkAccess === 'tailscale' && (
+      {selectedHost === 'local' && selectedNetworkAccess === 'tailscale' && (
         <div className="cli-pane" style={{ flexShrink: 0 }}>
           <div className="cli-pane-header">
             <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
@@ -434,7 +720,7 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
                   setOciConfig(updated);
                   neonAuth.saveOciConfig(updated).then((ok) => {
                     if (ok && onConfigUpdated) onConfigUpdated(updated);
-                    if (ok && server) window.mcServerAPI.updateServer(server.id, { hostService: 'tailscale', tunnelAddress: finalAddr });
+                    if (ok) updateServerFields({ hostService: 'local', networkAccess: 'tailscale', tunnelAddress: finalAddr });
                     setStatusMsg({ type: ok ? 'success' : 'error', text: ok ? `Tailscale address ${finalAddr} set as active server IP.` : 'Failed saving Tailscale address.' });
                   });
                 }}
@@ -446,122 +732,45 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
         </div>
       )}
 
-      {/* Local Host: UPnP + Tailscale Mesh VPN + Playit.gg & Pinggy Tunnels */}
-      {selectedHost === 'local' && (
-        <>
-          <div className="cli-pane" style={{ padding: '14px 16px', gap: '10px', flexShrink: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 600 }}>Local Hosting &amp; Router Port Forwarding</div>
-                <div className="text-muted" style={{ fontSize: '12px' }}>
-                  Use UPnP, Tailscale Mesh VPN, or Playit.gg so friends can join your local machine without manual router setup.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="cli-btn cli-btn-muted"
-                onClick={async () => {
-                  setStatusMsg({ type: 'info', text: `Attempting UPnP router port forward for TCP/UDP ${currentPort}...` });
-                  const res = await window.mcServerAPI.forwardPortUpnp(currentPort);
-                  setStatusMsg({ type: res.success ? 'success' : 'error', text: res.message || 'UPnP finished.' });
-                }}
-              >
-                <Zap size={13} /> UPnP Auto-Forward :{currentPort}
-              </button>
-            </div>
+      {/* Playit.gg-only Server View */}
+      {selectedHost === 'local' && selectedNetworkAccess === 'playit' && (
+        <div className="cli-pane" style={{ flexShrink: 0 }}>
+          <div className="cli-pane-header">
+            <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
+              <ShieldCheck size={14} color="var(--amethyst)" /> Playit.gg Tunnel
+            </span>
+            <span className={`status-badge ${playitRunning ? 'status-online' : 'status-stopped'}`}>
+              {playitRunning ? 'Active' : 'Standby'}
+            </span>
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px', flexShrink: 0 }}>
-            {/* Tailscale Mesh VPN */}
-            <div className="cli-pane">
-              <div className="cli-pane-header">
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
-                  <ProviderIcon provider="tailscale" size={14} /> Tailscale Mesh VPN
-                </span>
-              </div>
-              <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <p className="text-muted" style={{ fontSize: '12px', margin: 0 }}>
-                  Connect friends over an encrypted WireGuard Tailnet without opening public router ports.
-                </p>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  <input type="text" className="cli-input" placeholder="Tailscale IP (100.x.y.z)" value={ociConfig.tailscaleIp || ''} onChange={(e) => setOciConfig({ ...ociConfig, tailscaleIp: e.target.value.trim() })} />
-                  <input type="text" className="cli-input" placeholder="MagicDNS (mc.tailnet.ts.net)" value={ociConfig.tailscaleHostname || ''} onChange={(e) => setOciConfig({ ...ociConfig, tailscaleHostname: cleanMinecraftAddress(e.target.value) })} />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '7px 10px', gap: '8px' }}>
-                  <code style={{ flex: 1, fontSize: '11px', overflowX: 'auto', whiteSpace: 'nowrap' }}>{tailscaleCmd}</code>
-                  <button type="button" className="cli-btn cli-btn-muted" style={{ padding: '3px 8px', fontSize: '11px' }} onClick={() => copyToClipboard(tailscaleCmd, 'ts_cmd')}>
-                    {copiedKey === 'ts_cmd' ? <Check size={12} /> : <Copy size={12} />} Copy
-                  </button>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="cli-btn cli-btn-secondary"
-                    onClick={() => {
-                      const addr = ociConfig.tailscaleHostname || ociConfig.tailscaleIp;
-                      if (!addr) {
-                        setStatusMsg({ type: 'error', text: 'Enter a Tailscale IP or MagicDNS hostname first.' });
-                        return;
-                      }
-                      const finalAddr = currentPort === 25565 ? addr : `${addr}:${currentPort}`;
-                      const updated = { ...ociConfig, tunnelAddress: finalAddr };
-                      setOciConfig(updated);
-                      neonAuth.saveOciConfig(updated).then((ok) => {
-                        if (ok && onConfigUpdated) onConfigUpdated(updated);
-                        if (ok && server) window.mcServerAPI.updateServer(server.id, { hostService: 'tailscale', tunnelAddress: finalAddr });
-                        setStatusMsg({ type: ok ? 'success' : 'error', text: ok ? `Tailscale address ${finalAddr} set as active server IP.` : 'Failed saving Tailscale address.' });
-                      });
-                    }}
-                  >
-                    <Network size={13} /> Use Tailscale as Server IP
-                  </button>
-                </div>
-              </div>
+          <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <p className="text-muted" style={{ fontSize: '12px', margin: 0 }}>
+              Creates a public tunnel to your local Minecraft server on port {currentPort} without router port forwarding.
+            </p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {!playitRunning ? (
+                <button type="button" className="cli-btn" onClick={handleStartPlayit}>
+                  <Play size={13} /> Start Playit Agent
+                </button>
+              ) : (
+                <button type="button" className="cli-btn cli-btn-danger" onClick={handleStopPlayit}>
+                  <Square size={13} /> Stop Agent
+                </button>
+              )}
+              <a href="https://playit.gg/download" target="_blank" rel="noreferrer" className="cli-btn cli-btn-muted">
+                <ExternalLink size={13} /> Download CLI
+              </a>
             </div>
-
-            {/* Playit.gg & Pinggy Tunnels */}
-            <div className="cli-pane">
-              <div className="cli-pane-header">
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
-                  <ShieldCheck size={14} color="var(--amethyst)" /> Playit.gg &amp; Pinggy Tunnels
-                </span>
-                <span className={`status-badge ${playitRunning ? 'status-online' : 'status-stopped'}`}>
-                  {playitRunning ? 'Active' : 'Standby'}
-                </span>
-              </div>
-              <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {!playitRunning ? (
-                    <button type="button" className="cli-btn" onClick={handleStartPlayit}>
-                      <Play size={13} /> Start Playit Agent
-                    </button>
-                  ) : (
-                    <button type="button" className="cli-btn cli-btn-danger" onClick={handleStopPlayit}>
-                      <Square size={13} /> Stop Agent
-                    </button>
-                  )}
-                  <a href="https://playit.gg/download" target="_blank" rel="noreferrer" className="cli-btn cli-btn-muted">
-                    <ExternalLink size={13} /> Download CLI
-                  </a>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '7px 10px', gap: '8px' }}>
-                  <code style={{ flex: 1, fontSize: '11px', overflowX: 'auto', whiteSpace: 'nowrap' }}>ssh -p 443 -R0:localhost:{currentPort} a.pinggy.io tcp</code>
-                  <button type="button" className="cli-btn cli-btn-muted" style={{ padding: '3px 8px', fontSize: '11px' }} onClick={() => copyToClipboard(`ssh -p 443 -R0:localhost:${currentPort} a.pinggy.io tcp`, 'pinggy')}>
-                    {copiedKey === 'pinggy' ? <Check size={12} /> : <Copy size={12} />} Copy
-                  </button>
-                </div>
-                <div className="text-muted" style={{ fontSize: '11.5px' }}>
-                  For Bedrock / Crossplay, also map UDP port 19132 in Playit.gg.
-                </div>
-                {playitLogs.length > 0 && (
-                  <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px', maxHeight: '90px', overflowY: 'auto', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--muted-text)' }}>
-                    {playitLogs.map((l, i) => <div key={i}>{l}</div>)}
-                  </div>
-                )}
-              </div>
+            <div className="text-muted" style={{ fontSize: '11.5px' }}>
+              For Bedrock / Crossplay, also map UDP port 19132 in Playit.gg.
             </div>
+            {playitLogs.length > 0 && (
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px', maxHeight: '90px', overflowY: 'auto', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--muted-text)' }}>
+                {playitLogs.map((l, i) => <div key={i}>{l}</div>)}
+              </div>
+            )}
           </div>
-        </>
+        </div>
       )}
 
       {selectedHost === 'aternos' && (
@@ -577,16 +786,14 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
           </div>
           <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <p className="text-muted" style={{ fontSize: '12px', margin: 0 }}>
-              When a player tries to join, ObsiForge checks if your Aternos server is online, forwards them transparently if reachable, or triggers auto-wake if sleeping.
+              When a player tries to join, ObsiForge checks if your server is online, forwards them if reachable, or automatically starts your server / triggers your wake webhook if sleeping.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
               <div>
-                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Aternos Server Address</label>
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>
+                  Aternos Address (leave blank for local server)
+                </label>
                 <input type="text" className="cli-input" placeholder="e.g. myworld.aternos.me" value={ociConfig.aternosAddress || ''} onChange={(e) => setOciConfig({ ...ociConfig, aternosAddress: cleanMinecraftAddress(e.target.value) })} />
-              </div>
-              <div>
-                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Aternos Control Panel URL</label>
-                <input type="text" className="cli-input" placeholder="https://aternos.org/server/" value={ociConfig.aternosServerUrl || ''} onChange={(e) => setOciConfig({ ...ociConfig, aternosServerUrl: e.target.value.trim() })} />
               </div>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Proxy Listen Port</label>
@@ -600,13 +807,20 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {!aternosRunning ? (
                 <button type="button" className="cli-btn" onClick={handleStartAternosProxy}>
-                  <Play size={13} /> Arm Aternos Wake-on-Join
+                  <Play size={13} /> Arm Wake-on-Join
                 </button>
               ) : (
                 <button type="button" className="cli-btn cli-btn-danger" onClick={handleStopAternosProxy}>
                   <Square size={13} /> Stop Wake Proxy
                 </button>
               )}
+              <button
+                type="button"
+                className="cli-btn cli-btn-secondary"
+                onClick={() => window.mcServerAPI.openExternalUrl('https://aternos.org/create/')}
+              >
+                <ExternalLink size={13} /> Create Aternos Server
+              </button>
               <button type="button" className="cli-btn cli-btn-muted" onClick={handleSaveOciConfig}>
                 <Save size={13} /> Save Settings
               </button>

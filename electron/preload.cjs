@@ -16,12 +16,14 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   createServer: (serverConfig) => ipcRenderer.invoke('servers:create', serverConfig),
   updateServer: (serverId, data) => ipcRenderer.invoke('servers:update', serverId, data),
   deleteServer: (serverId) => ipcRenderer.invoke('servers:delete', serverId),
+  updateServerMcVersion: (serverId, targetMcVersion) => ipcRenderer.invoke('server:update-mc-version', serverId, targetMcVersion),
 
   // Server Process Control
   startServer: (serverId) => ipcRenderer.invoke('server:start', serverId),
   stopServer: (serverId) => ipcRenderer.invoke('server:stop', serverId),
   restartServer: (serverId) => ipcRenderer.invoke('server:restart', serverId),
   killServer: (serverId) => ipcRenderer.invoke('server:kill', serverId),
+  getServerLogs: (serverId) => ipcRenderer.invoke('server:get-logs', serverId),
   sendCommand: (serverId, command) => ipcRenderer.invoke('server:send-command', serverId, command),
   getServerStatus: (serverId) => ipcRenderer.invoke('server:get-status', serverId),
 
@@ -69,7 +71,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   getAternosWakeStatus: () => ipcRenderer.invoke('aternos:get-wake-status'),
 
   // Java Runtime Manager
-  installPortableJava: (majorVersion) => ipcRenderer.invoke('java:install-portable', majorVersion),
+  installPortableJava: (majorVersion, serverId) => ipcRenderer.invoke('java:install-portable', majorVersion, serverId),
   installSystemJavaWinget: () => ipcRenderer.invoke('java:install-winget'),
 
   // Crossplay (GeyserMC + Floodgate)

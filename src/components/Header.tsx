@@ -38,15 +38,19 @@ export const Header: React.FC<HeaderProps> = ({
   const status = currentServer?.status || 'stopped';
 
   const getMinecraftAddress = () => {
+    const port = currentServer?.port || 25565;
+    const isLocal = !currentServer?.hostService || currentServer.hostService === 'local';
+    if (isLocal && currentServer?.networkAccess !== 'playit') {
+      return port === 25565 ? 'localhost' : `localhost:${port}`;
+    }
     if (currentServer?.tunnelAddress) {
       return cleanMinecraftAddress(currentServer.tunnelAddress);
     }
-    if (ociConfig?.tunnelAddress) {
+    if (!isLocal && ociConfig?.tunnelAddress) {
       return cleanMinecraftAddress(ociConfig.tunnelAddress);
     }
-    const rawIp = cleanMinecraftAddress(ociConfig?.instanceIp);
-    const ip = rawIp && rawIp.length > 0 ? rawIp : '127.0.0.1';
-    const port = currentServer?.port || 25565;
+    const rawIp = !isLocal ? cleanMinecraftAddress(ociConfig?.instanceIp) : '';
+    const ip = rawIp && rawIp.length > 0 ? rawIp : 'localhost';
     return port === 25565 ? ip : `${ip}:${port}`;
   };
 

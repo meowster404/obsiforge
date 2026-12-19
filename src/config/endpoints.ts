@@ -16,8 +16,8 @@ export const ENDPOINTS = {
   // Mojang Official Version Manifest
   MOJANG_MANIFEST: env.VITE_MOJANG_MANIFEST_URL || 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
 
-  // PaperMC v2 API
-  PAPER_API: env.VITE_PAPER_API_URL || 'https://api.papermc.io/v2/projects/paper',
+  // PaperMC v3 (Fill) API
+  PAPER_API: env.VITE_PAPER_API_URL || 'https://fill.papermc.io/v3/projects/paper',
 
   // PurpurMC API
   PURPUR_API: env.VITE_PURPUR_API_URL || 'https://api.purpurmc.org/v2/purpur',

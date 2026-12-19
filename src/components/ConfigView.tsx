@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { ServerConfig, JavaRuntime, WorldInfo, ServerLog } from '../types/electron';
 import { generateObsiForgeAddress } from '../services/neonAuth';
-import { Settings, Globe, Cpu, Save, RefreshCw, Check, Folder, AlertTriangle, Flame, Moon, Compass, Trash2, Terminal } from 'lucide-react';
+import { Settings, Globe, Cpu, Save, RefreshCw, Check, Folder, AlertTriangle, Flame, Moon, Compass, Trash2, Terminal, Download } from 'lucide-react';
 import { ConsoleView } from './ConsoleView';
 import { notifyError, notifySuccess } from '../utils/toast';
+import { getRequiredJavaMajor } from '../utils/javaVersion';
 
 interface ConfigViewProps {
   server: ServerConfig | null;
@@ -27,16 +28,13 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
   const [javaInstallStatus, setJavaInstallStatus] = useState<string | null>(null);
   const [installingJava, setInstallingJava] = useState(false);
   const [installingCrossplay, setInstallingCrossplay] = useState(false);
+  const [targetMcVersion, setTargetMcVersion] = useState('latest');
+  const [updatingMc, setUpdatingMc] = useState(false);
+  const [mcUpdateStatus, setMcUpdateStatus] = useState<string | null>(null);
 
-  const requiredJavaMajorForServer = (mcVersion: string): number | undefined => {
-    const match = mcVersion.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
-    if (!match) return undefined;
-    const minor = Number(match[2]);
-    const patch = Number(match[3] || 0);
-    return minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor === 17 ? 16 : minor >= 18 ? 17 : 8;
-  };
-
-  const requiredJavaMajor = server ? requiredJavaMajorForServer(server.mcVersion) : undefined;
+  const requiredJavaMajor = server && server.engine !== 'bedrock'
+    ? getRequiredJavaMajor(server.mcVersion)
+    : undefined;
   const loadJavaRuntimes = async () => {
     if (!server || server.engine === 'bedrock' || !requiredJavaMajor) return;
     try {
@@ -70,7 +68,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
       .catch(e => console.error('Error reading properties:', e));
 
     if (server.engine !== 'bedrock') {
-      window.mcServerAPI.detectJavaRuntimes(requiredJavaMajorForServer(server.mcVersion))
+      window.mcServerAPI.detectJavaRuntimes(getRequiredJavaMajor(server.mcVersion))
         .then(list => { if (!isCancelled) setJavaRuntimes(list); })
         .catch(e => console.error('Error detecting java runtimes:', e));
     }
@@ -191,7 +189,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
       {activeTab === 'visual' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {/* Cracked / Offline Mode Toggle Alert Banner */}
-          <div className="cli-pane" style={{ padding: '12px', background: properties['online-mode'] === 'false' ? '#170f03' : '#071007', border: properties['online-mode'] === 'false' ? '1px solid var(--secondary)' : '1px solid var(--border)' }}>
+          <div className="cli-pane" style={{ padding: '12px', background: properties['online-mode'] === 'false' ? 'var(--secondary-soft)' : 'var(--bg-elevated)', border: properties['online-mode'] === 'false' ? '1px solid var(--secondary-border)' : '1px solid var(--border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <div style={{ fontWeight: 800, fontSize: '13px', color: properties['online-mode'] === 'false' ? 'var(--secondary)' : 'var(--primary)' }}>
@@ -206,39 +204,47 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                 style={{ fontWeight: 800, padding: '6px 14px' }}
                 onClick={() => handlePropertyChange('online-mode', properties['online-mode'] === 'true' ? 'false' : 'true')}
               >
-                {properties['online-mode'] === 'false' ? '[CRACKED ENABLED]' : '[PREMIUM ONLY]'}
+                {properties['online-mode'] === 'false' ? 'Cracked Enabled' : 'Premium Only'}
               </button>
             </div>
           </div>
 
           {/* Minecraft Joining Address Banner */}
-          <div className="cli-pane" style={{ padding: '12px', background: '#07151a', border: '1px solid var(--cyan)' }}>
+          <div className="cli-pane" style={{ padding: '12px', background: 'var(--bg-elevated)', border: '1px solid var(--cyan-border)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
               <div>
                 <div style={{ fontWeight: 800, fontSize: '12px', color: 'var(--cyan)', letterSpacing: '0.06em' }}>
-                  MINECRAFT PUBLIC JOINING IP (MULTIPLAYER DIRECT CONNECT)
+                  {(!server?.hostService || server.hostService === 'local') && server?.networkAccess !== 'playit'
+                    ? 'MINECRAFT LOCAL JOINING ADDRESS (DIRECT CONNECT)'
+                    : 'MINECRAFT PUBLIC JOINING IP (MULTIPLAYER DIRECT CONNECT)'}
                 </div>
-                <div style={{ fontSize: '15px', fontWeight: 900, color: '#fff', fontFamily: "'JetBrains Mono', Consolas, monospace", marginTop: '3px' }}>
-                  {server?.tunnelAddress || (server?.name ? generateObsiForgeAddress(server.name) : 'node.xxxx.obsiforge.ply.gg')}
+                <div style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', fontFamily: "'JetBrains Mono', Consolas, monospace", marginTop: '3px' }}>
+                  {(!server?.hostService || server.hostService === 'local') && server?.networkAccess !== 'playit'
+                    ? `127.0.0.1:${server?.port || 25565}`
+                    : (server?.tunnelAddress || (server?.name ? generateObsiForgeAddress(server.name) : 'node.xxxx.obsiforge.ply.gg'))}
                 </div>
                 <div className="text-muted" style={{ fontSize: '10px', marginTop: '2px' }}>
-                  Format: <code>{'{SERVER_NAME}.{RANDOM_CODE}.obsiforge.ply.gg'}</code>
+                  {(!server?.hostService || server.hostService === 'local') && server?.networkAccess !== 'playit'
+                    ? 'Use 127.0.0.1 or localhost on this PC. Enable Playit.gg or Tailscale in Cloud & Network for friends outside your LAN.'
+                    : <>Format: <code>{'{SERVER_NAME}.{RANDOM_CODE}.obsiforge.ply.gg'}</code></>}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  className="cli-btn cli-btn-muted"
-                  style={{ fontSize: '11px', padding: '5px 10px' }}
-                  onClick={() => {
-                    const newAddr = generateObsiForgeAddress(server?.name);
-                    onUpdateServerConfig({ tunnelAddress: newAddr });
-                  }}
-                  title="Generate a new random code for this server"
-                >
-                  <RefreshCw size={12} /> Regenerate Address
-                </button>
-              </div>
+              {server?.networkAccess === 'playit' && (
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="cli-btn cli-btn-muted"
+                    style={{ fontSize: '11px', padding: '5px 10px' }}
+                    onClick={() => {
+                      const newAddr = generateObsiForgeAddress(server?.name);
+                      onUpdateServerConfig({ tunnelAddress: newAddr });
+                    }}
+                    title="Generate a new random code for this server"
+                  >
+                    <RefreshCw size={12} /> Regenerate Address
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -378,7 +384,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
           </div>
 
           <button className="cli-btn" style={{ padding: '10px 20px', fontWeight: 800, alignSelf: 'flex-start' }} onClick={handleSaveProperties}>
-            <Save size={14} /> [ PERSIST SERVER PROPERTIES ]
+            <Save size={14} /> Save Server Properties
           </button>
         </div>
       )}
@@ -400,7 +406,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                   <RefreshCw size={11} className={worldLoading ? 'spin' : ''} /> [ REFRESH ]
                 </button>
                 <button className="cli-btn" style={{ padding: '2px 8px', fontSize: '11px' }} onClick={handleOpenWorldFolder}>
-                  <Folder size={11} /> [ OPEN WORLD DIRECTORY ]
+                  <Folder size={11} /> Open World Directory
                 </button>
               </div>
             </div>
@@ -449,7 +455,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                     ACTIVE WORLD SEED (level-seed):
                   </label>
                   <span className="text-muted" style={{ fontSize: '10px', letterSpacing: '0.06em' }}>
-                    [ LOCKED TO CURRENT WORLD ]
+                    Locked to Current World
                   </span>
                 </div>
                 <input
@@ -500,7 +506,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
               </div>
 
               <button className="cli-btn" style={{ padding: '8px 18px', fontWeight: 800, alignSelf: 'flex-start' }} onClick={handleSaveProperties}>
-                <Save size={14} /> [ PERSIST WORLD CONFIGURATION ]
+                <Save size={14} /> Save World Configuration
               </button>
             </div>
           </div>
@@ -513,7 +519,7 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
               {/* Overworld */}
-              <div className="cli-pane" style={{ background: '#071507', border: '1px solid #143314', padding: '12px' }}>
+              <div className="cli-pane" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--primary-border)', padding: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <Globe size={16} color="var(--primary)" />
                   <strong style={{ fontSize: '13px', color: 'var(--primary)' }}>OVERWORLD (Surface)</strong>
@@ -529,10 +535,10 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
               </div>
 
               {/* The Nether */}
-              <div className="cli-pane" style={{ background: '#170808', border: '1px solid #4a1414', padding: '12px' }}>
+              <div className="cli-pane" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--error-border)', padding: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                  <Flame size={16} color="#ff4444" />
-                  <strong style={{ fontSize: '13px', color: '#ff4444' }}>THE NETHER (DIM-1)</strong>
+                  <Flame size={16} color="var(--error)" />
+                  <strong style={{ fontSize: '13px', color: 'var(--error)' }}>THE NETHER (DIM-1)</strong>
                 </div>
                 <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <div><span className="text-muted">FOLDER: </span><code>/{properties['level-name'] || 'world'}_nether (or DIM-1)</code></div>
@@ -545,10 +551,10 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
               </div>
 
               {/* The End */}
-              <div className="cli-pane" style={{ background: '#110a17', border: '1px solid #3d144a', padding: '12px' }}>
+              <div className="cli-pane" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-border)', padding: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                  <Moon size={16} color="#bb86fc" />
-                  <strong style={{ fontSize: '13px', color: '#bb86fc' }}>THE END (DIM1)</strong>
+                  <Moon size={16} color="var(--accent-light)" />
+                  <strong style={{ fontSize: '13px', color: 'var(--accent-light)' }}>THE END (DIM1)</strong>
                 </div>
                 <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <div><span className="text-muted">FOLDER: </span><code>/{properties['level-name'] || 'world'}_the_end (or DIM1)</code></div>
@@ -651,11 +657,70 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
       {/* ========================================================================= */}
       {activeTab === 'java' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Minecraft Server Version Updater */}
+          <div className="cli-pane" style={{ padding: '14px' }}>
+            <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
+              <span>&gt; MINECRAFT VERSION &amp; ENGINE UPDATE</span>
+              <span className="text-muted">CURRENT: {server?.engine?.toUpperCase()} {server?.mcVersion}</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+              <input
+                type="text"
+                className="cli-input"
+                style={{ flex: '1 1 200px' }}
+                placeholder="Target version (e.g. latest, 26.4.1, 1.21.4)"
+                value={targetMcVersion}
+                onChange={(e) => setTargetMcVersion(e.target.value)}
+              />
+              <button
+                type="button"
+                className="cli-btn"
+                disabled={!server || updatingMc || server.status === 'running'}
+                onClick={async () => {
+                  if (!server) return;
+                  setUpdatingMc(true);
+                  setMcUpdateStatus(`Updating ${server.engine} to ${targetMcVersion || 'latest'} (including compatible Java runtime)...`);
+                  try {
+                    const res = await window.mcServerAPI.updateServerMcVersion(server.id, targetMcVersion || 'latest');
+                    if (res.success && res.mcVersion) {
+                      onUpdateServerConfig({
+                        mcVersion: res.mcVersion,
+                        ...(res.javaPath ? { javaPath: res.javaPath } : {}),
+                        ...(res.javaMajor ? { javaMajor: res.javaMajor } : {})
+                      });
+                      setMcUpdateStatus(res.message || `Updated to Minecraft ${res.mcVersion}.`);
+                      notifySuccess(`Updated server to Minecraft ${res.mcVersion}.`);
+                      loadJavaRuntimes();
+                    } else {
+                      setMcUpdateStatus(res.message || 'Update failed.');
+                      notifyError(res.message || 'Update failed.');
+                    }
+                  } catch (err: any) {
+                    setMcUpdateStatus(err.message || 'Update failed.');
+                    notifyError(err.message || 'Update failed.');
+                  } finally {
+                    setUpdatingMc(false);
+                  }
+                }}
+              >
+                <Download size={13} /> {updatingMc ? 'Updating Server...' : 'Update Minecraft Version'}
+              </button>
+            </div>
+            <div className="text-muted" style={{ fontSize: '11px', marginTop: '8px' }}>
+              Automatically updates the server JAR and switches to the required Java runtime (stop the server first).
+            </div>
+            {mcUpdateStatus && (
+              <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--primary)' }}>
+                {mcUpdateStatus}
+              </div>
+            )}
+          </div>
+
           <div className="cli-pane" style={{ padding: '14px' }}>
             <div className="cli-pane-header" style={{ margin: '-14px -14px 14px -14px' }}>
               <span>&gt; JAVA RUNTIMES COMPATIBLE WITH THIS SERVER (JAVA {requiredJavaMajor || '—'})</span>
               <button className="cli-btn cli-btn-muted" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={loadJavaRuntimes}>
-                <RefreshCw size={11} /> [ RESCAN ]
+                <RefreshCw size={11} /> Rescan
               </button>
             </div>
 
@@ -676,19 +741,21 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                   </option>
                 ))}
               </select>
-              {javaRuntimes.length === 0 && <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '5px' }}>No compatible Java runtime found for this server. Install Java {requiredJavaMajor} below.</div>}
+              {javaRuntimes.length === 0 && <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '5px' }}>No compatible Java runtime found for this server. Install Java {requiredJavaMajor} for this server below.</div>}
             </div>
 
             <div className="text-muted" style={{ fontSize: '11px', lineHeight: '1.5', marginBottom: '12px' }}>
+              * Minecraft 26.x+ requires Java 25.<br />
               * Minecraft 1.20.5+ requires Java 21.<br />
               * Minecraft 1.17 requires Java 16; 1.18 to 1.20.4 requires Java 17.<br />
-              * Minecraft 1.16.5 and below runs on Java 8 or Java 11.
+              * Minecraft 1.16.5 and below runs on Java 8 or Java 11.<br />
+              * Each Java runtime is installed inside this server's own private runtime folder, never system-wide, and is removed when this server is deleted.
             </div>
 
-            {/* Automated Portable Java Installer & Winget */}
-            <div style={{ borderTop: '1px dashed #143314', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {/* Automated Per-Server Portable Java Installer */}
+            <div style={{ borderTop: '1px dashed var(--border)', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--cyan)' }}>
-                APP-MANAGED PORTABLE ADOPTIUM TEMURIN RUNTIME (NO ADMIN REQUIRED):
+                SERVER-DEDICATED PORTABLE ADOPTIUM TEMURIN RUNTIME (NO ADMIN, NOT GLOBAL):
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 {(requiredJavaMajor ? [requiredJavaMajor] : []).map((ver) => (
@@ -698,36 +765,27 @@ export const ConfigView: React.FC<ConfigViewProps> = ({ server, logs = [], onSen
                     className="cli-btn"
                     disabled={installingJava}
                     onClick={async () => {
+                      if (!server) return;
                       setInstallingJava(true);
-                      setJavaInstallStatus(`Downloading & extracting Portable Adoptium Java ${ver}...`);
-                      const res = await window.mcServerAPI.installPortableJava(ver);
+                      setJavaInstallStatus(`Downloading & extracting Java ${ver} for ${server.name} only...`);
+                      const res = await window.mcServerAPI.installPortableJava(ver, server.id);
                       setInstallingJava(false);
-                      setJavaInstallStatus(res.message || (res.success ? `Java ${ver} ready!` : 'Failed.'));
+                      setJavaInstallStatus(res.message || (res.success ? `Java ${ver} ready for this server!` : 'Failed.'));
                       if (res.success && res.javaPath) {
-                        onUpdateServerConfig({ javaPath: res.javaPath });
+                        onUpdateServerConfig({ javaPath: res.javaPath, javaMajor: ver });
                         loadJavaRuntimes();
                       }
                     }}
                   >
-                    Install Portable Java {ver}
+                    <Download size={13} /> Install Portable Java {ver} for This Server
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className="cli-btn cli-btn-secondary"
-                  disabled={installingJava}
-                  onClick={async () => {
-                    setInstallingJava(true);
-                    setJavaInstallStatus('Running system Java installer...');
-                    const res = await window.mcServerAPI.installSystemJavaWinget();
-                    setInstallingJava(false);
-                    setJavaInstallStatus(res.message || 'Done.');
-                    if (res.success) loadJavaRuntimes();
-                  }}
-                >
-                  Install System Java
-                </button>
               </div>
+              {server?.javaPath && server.javaPath !== 'java' && (
+                <div className="text-muted" style={{ fontSize: '10.5px', overflowWrap: 'anywhere' }}>
+                  Current server runtime: <code>{server.javaPath}</code>
+                </div>
+              )}
               {javaInstallStatus && (
                 <div style={{ fontSize: '11px', color: 'var(--primary)', marginTop: '4px' }}>
                   &gt; {javaInstallStatus}

@@ -2,8 +2,30 @@ import React, { useState, useEffect } from 'react';
 import { X, Download } from 'lucide-react';
 import { ENDPOINTS } from '../config/endpoints';
 import { ProviderIcon } from './ProviderIcons';
+import { ModrinthBrowser, ModpackSelection } from './ModrinthBrowser';
 import { notifyError } from '../utils/toast';
 import { neonAuth } from '../services/neonAuth';
+import { getRequiredJavaMajor } from '../utils/javaVersion';
+
+async function resolveModpackDownloadUrl(pack: ModpackSelection, engine: string, mcVersion: string): Promise<string> {
+  const res = await fetch(`https://api.modrinth.com/v2/project/${pack.projectId}/version`);
+  if (!res.ok) throw new Error(`Could not fetch versions for modpack "${pack.title}" (HTTP ${res.status}).`);
+  const versions = await res.json();
+  if (!Array.isArray(versions)) throw new Error('Invalid response from Modrinth while resolving the modpack.');
+  const cleanVersion = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || '';
+  const compatible = versions.find((version: any) =>
+    (!cleanVersion || version.game_versions?.includes(cleanVersion)) &&
+    (!version.loaders?.length || version.loaders.includes(engine)) &&
+    version.files?.some((file: any) => file.filename?.endsWith('.mrpack'))
+  );
+  if (!compatible) {
+    throw new Error(`No ${engine.toUpperCase()} .mrpack release of "${pack.title}" matches Minecraft ${cleanVersion || 'any'}.`);
+  }
+  const packFile = compatible.files.find((file: any) => file.primary && file.filename?.endsWith('.mrpack'))
+    || compatible.files.find((file: any) => file.filename?.endsWith('.mrpack'));
+  if (!packFile?.url) throw new Error(`Modpack "${pack.title}" has no downloadable .mrpack file.`);
+  return packFile.url;
+}
 
 interface CreateServerModalProps {
   isOpen: boolean;
@@ -46,7 +68,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [networkAccess, setNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>('none');
   const [tailscaleCreateStatus, setTailscaleCreateStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
-  const [modpackUrl, setModpackUrl] = useState('');
+  const [selectedModpack, setSelectedModpack] = useState<ModpackSelection | null>(null);
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -57,6 +79,17 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const effectiveRamLimit = hostService === 'local' ? localRamLimit : maxCloudRam;
 
   useEffect(() => { if (isOpen) setWizardStep(0); }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || engine === 'bedrock') return;
+    const versionText = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || mcVersion;
+    const requiredJava = getRequiredJavaMajor(mcVersion);
+    setJavaStatus(
+      `Compatible runtime: Java ${requiredJava} for Minecraft ${versionText}. ` +
+      `A dedicated Java ${requiredJava} runtime will be installed for this server only ` +
+      `(ObsiForge data folder), not system-wide.`
+    );
+  }, [isOpen, engine, mcVersion]);
 
   useEffect(() => {
     if (!isOpen || hostService !== 'local' || networkAccess !== 'tailscale') return;
@@ -90,27 +123,36 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
 
     async function fetchLiveVersions() {
       setLoadingVersions(true);
+      const applyVersions = (nextVersions: string[]) => {
+        if (isCancelled || nextVersions.length === 0) return;
+        setVersions(nextVersions);
+        setMcVersion(current => (current && nextVersions.includes(current)) ? current : nextVersions[0]);
+      };
       try {
         if (engine === 'paper') {
           const res = await fetch(ENDPOINTS.PAPER_API);
+          if (!res.ok) throw new Error(`PaperMC API returned HTTP ${res.status}`);
           const data = await res.json();
-          if (!isCancelled && data.versions && Array.isArray(data.versions)) {
-            const list = [...data.versions].reverse();
-            setVersions([`Latest Release (Auto-Detect: ${list[0]})`, ...list]);
+          const rawVersions = data.versions && !Array.isArray(data.versions)
+            ? (Object.values(data.versions) as string[][]).flat()
+            : (Array.isArray(data.versions) ? data.versions : []);
+          const stable = rawVersions.filter((v: string) => !/-pre|-rc/i.test(v));
+          if (stable.length > 0) {
+            applyVersions([`Latest Release (Auto-Detect: ${stable[0]})`, ...stable.slice(0, 40)]);
           }
         } else if (engine === 'purpur') {
           const res = await fetch(ENDPOINTS.PURPUR_API);
           const data = await res.json();
-          if (!isCancelled && data.versions && Array.isArray(data.versions)) {
+          if (data.versions && Array.isArray(data.versions)) {
             const list = [...data.versions].reverse();
-            setVersions([`Latest Release (Auto-Detect: ${list[0]})`, ...list]);
+            applyVersions([`Latest Release (Auto-Detect: ${list[0]})`, ...list]);
           }
         } else if (engine === 'fabric') {
           const res = await fetch(`${ENDPOINTS.FABRIC_META}/game`);
           const data = await res.json();
-          if (!isCancelled && Array.isArray(data)) {
+          if (Array.isArray(data)) {
             const stable = data.filter((v: any) => v.stable).map((v: any) => v.version);
-            setVersions([`Latest Release (Auto-Detect: ${stable[0]})`, ...stable]);
+            applyVersions([`Latest Release (Auto-Detect: ${stable[0]})`, ...stable]);
           }
         } else if (engine === 'bedrock') {
           if (!isCancelled) {
@@ -122,11 +164,11 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
           // Vanilla / Mojang manifest
           const res = await fetch(ENDPOINTS.MOJANG_MANIFEST);
           const data = await res.json();
-          if (!isCancelled && data.versions) {
+          if (data.versions) {
             const releases = data.versions
               .filter((v: any) => v.type === 'release')
               .map((v: any) => v.id);
-            setVersions([`Latest Release (Auto-Detect: ${data.latest?.release || releases[0]})`, ...releases.slice(0, 35)]);
+            applyVersions([`Latest Release (Auto-Detect: ${data.latest?.release || releases[0]})`, ...releases.slice(0, 35)]);
           }
         }
       } catch (e) {
@@ -144,8 +186,43 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const handleContinue = async () => {
+    try {
+      if (wizardStep === 0 && ['oci', 'aws', 'gcp', 'azure'].includes(hostService)) {
+        if (hostService === 'oci') {
+          const saved = await neonAuth.loadOciConfig();
+          if (!saved?.tenancyOcid || !saved?.userOcid || !saved?.compartmentOcid || !saved?.fingerprint || !saved?.privateKeyPem) throw new Error('Save your OCI credentials before continuing.');
+        } else {
+          const auth = await window.mcServerAPI.checkCloudCredentials(hostService as 'aws' | 'gcp' | 'azure');
+          if (!auth.success) throw new Error(auth.message);
+        }
+      }
+      if (wizardStep === 0 && networkAccess === 'tailscale') {
+        const status = await window.mcServerAPI.getTailscaleStatus();
+        if (!status.installed) throw new Error(`Install Tailscale first: ${status.installCommand}`);
+        if (!status.connected) throw new Error('Sign in to Tailscale before continuing.');
+      }
+      setWizardStep(step => Math.min(2, step + 1));
+    } catch (error: any) {
+      notifyError(error.message || 'Please complete this step first.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (wizardStep < 2) {
+      await handleContinue();
+      return;
+    }
+    // Ignore implicit Enter submits from search/filter inputs on the Modrinth step.
+    const activeTag = document.activeElement?.tagName?.toLowerCase();
+    if (activeTag === 'input') {
+      return;
+    }
+    await handleCreateNow();
+  };
+
+  const handleCreateNow = async () => {
     setIsSubmitting(true);
     try {
       if (networkAccess === 'tailscale') {
@@ -165,27 +242,24 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         }
       }
       let javaPath = 'java';
-      if (hostService === 'local' && engine !== 'bedrock') {
-        const versionText = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || '1.21.4';
-        const [, minor, patch = 0] = versionText.split('.').map(Number);
-        const requiredJavaMajor = minor > 20 || (minor === 20 && patch >= 5) ? 21 : minor === 17 ? 16 : minor >= 18 ? 17 : 8;
-        setJavaStatus(`Checking Java ${requiredJavaMajor} for Minecraft ${versionText}...`);
-        let runtimes = await window.mcServerAPI.detectJavaRuntimes(requiredJavaMajor);
-        if (!runtimes.length) {
-          setJavaStatus(`Downloading Java ${requiredJavaMajor} for this server...`);
-          const installed = await window.mcServerAPI.installPortableJava(requiredJavaMajor);
-          if (!installed.success || !installed.javaPath) throw new Error(installed.message || `Could not install Java ${requiredJavaMajor}.`);
-          javaPath = installed.javaPath;
-        } else {
-          javaPath = runtimes[0].path;
-        }
-        setJavaStatus(`Java ${requiredJavaMajor} ready for this server.`);
+      let javaMajor: number | undefined;
+      if (engine !== 'bedrock') {
+        const versionText = mcVersion.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || mcVersion;
+        javaMajor = getRequiredJavaMajor(mcVersion);
+        setJavaStatus(`Installing dedicated Java ${javaMajor} for Minecraft ${versionText} into this server's runtime folder...`);
       }
+      let resolvedModpackUrl = '';
+      if (selectedModpack) {
+        setJavaStatus(`Resolving modpack "${selectedModpack.title}"...`);
+        resolvedModpackUrl = await resolveModpackDownloadUrl(selectedModpack, engine, mcVersion);
+      }
+
       await onCreate({
         name,
         engine,
         mcVersion,
         javaPath,
+        javaMajor,
         port,
         minRam,
         maxRam,
@@ -194,8 +268,8 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
         hardcore: serverMode === 'hardcore',
         hostService,
         networkAccess,
-        modpackUrl: modpackUrl.trim(),
-        starterMods: selectedStarterMods,
+        modpackUrl: resolvedModpackUrl,
+        starterMods: selectedModpack ? [] : selectedStarterMods,
         downloadEngine,
         seed: seed.trim(),
         autoRestart: true,
@@ -285,6 +359,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
                   onChange={(e) => {
                     const nextEng = e.target.value as any;
                     setEngine(nextEng);
+                    setSelectedModpack(null);
                     if (nextEng === 'fabric') setSelectedStarterMods(['fabric-api', 'lithium', 'ferrite-core']);
                     else if (nextEng === 'forge') setSelectedStarterMods(['ferrite-core', 'spark']);
                     else if (nextEng === 'paper' || nextEng === 'purpur') setSelectedStarterMods(['spark']);
@@ -322,8 +397,10 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
-            {wizardStep === 1 && hostService === 'local' && engine !== 'bedrock' && (
-              <div className="text-muted" style={{ fontSize: '10.5px', padding: '7px 9px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>{javaStatus}</div>
+            {wizardStep === 1 && engine !== 'bedrock' && (
+              <div style={{ fontSize: '10.5px', padding: '7px 9px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', color: 'var(--cyan)' }}>
+                {javaStatus}
+              </div>
             )}
 
             {/* World Seed (Auto-random if blank) */}
@@ -527,59 +604,23 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               </div>
             </div>
 
-            {wizardStep === 2 && ['fabric', 'forge', 'neoforge'].includes(engine) && (
-              <div style={{ padding: '10px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
-                <label style={{ fontSize: '11.5px', fontWeight: 600, display: 'block', marginBottom: '5px' }}>OPTIONAL MODRINTH MODPACK (.mrpack)</label>
-                <input className="cli-input" type="url" placeholder="Paste a Modrinth .mrpack download URL" value={modpackUrl} onChange={e => setModpackUrl(e.target.value)} />
-                <div className="text-muted" style={{ fontSize: '10.5px', marginTop: '5px' }}>The pack's Minecraft version and loader must match this server. Modpack files are installed before the server starts.</div>
-              </div>
-            )}
-
-            {/* Starter Mods / Plugins for Modded & Plugin Servers */}
-            {wizardStep === 2 && (engine === 'fabric' || engine === 'forge' || engine === 'neoforge' || engine === 'paper' || engine === 'purpur') && (
-              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <label style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                    Starter {engine === 'fabric' || engine === 'forge' ? 'Mods' : 'Plugins'} (Optional)
-                  </label>
-                  <span className="text-muted" style={{ fontSize: '11px' }}>
-                    {selectedStarterMods.length} selected
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {(engine === 'fabric' || engine === 'forge'
-                    ? [
-                      { slug: 'fabric-api', label: 'Fabric API' },
-                      { slug: 'lithium', label: 'Lithium' },
-                      { slug: 'ferrite-core', label: 'FerriteCore' },
-                      { slug: 'spark', label: 'Spark Profiler' },
-                      { slug: 'simple-voice-chat', label: 'Simple Voice Chat' }
-                    ]
-                    : [
-                      { slug: 'spark', label: 'Spark Profiler' },
-                      { slug: 'viaversion', label: 'ViaVersion' },
-                      { slug: 'luckperms', label: 'LuckPerms' },
-                      { slug: 'worldedit', label: 'WorldEdit' },
-                      { slug: 'geyser', label: 'GeyserMC' }
-                    ]
-                  ).map(mod => {
-                    const active = selectedStarterMods.includes(mod.slug);
-                    return (
-                      <button
-                        key={mod.slug}
-                        type="button"
-                        className={`pill-chip ${active ? 'active' : ''}`}
-                        style={active ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' } : undefined}
-                        onClick={() => setSelectedStarterMods(prev =>
-                          prev.includes(mod.slug) ? prev.filter(s => s !== mod.slug) : [...prev, mod.slug]
-                        )}
-                      >
-                        {mod.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+            {wizardStep === 2 && (
+              <ModrinthBrowser
+                engine={engine}
+                mcVersion={mcVersion}
+                selectedSlugs={selectedStarterMods}
+                onToggleSlug={(slug) => {
+                  setSelectedModpack(null);
+                  setSelectedStarterMods(prev =>
+                    prev.includes(slug) ? prev.filter(s => s !== slug) : [...prev, slug]
+                  );
+                }}
+                selectedModpack={selectedModpack}
+                onSelectModpack={(pack) => {
+                  setSelectedModpack(pack);
+                  if (pack) setSelectedStarterMods([]);
+                }}
+              />
             )}
 
 
@@ -592,27 +633,9 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
               {wizardStep === 0 ? 'Cancel' : 'Back'}
             </button>
             {wizardStep < 2 ? (
-              <button type="button" className="cli-btn" disabled={isSubmitting} onClick={async () => {
-                try {
-                  if (wizardStep === 0 && ['oci', 'aws', 'gcp', 'azure'].includes(hostService)) {
-                    if (hostService === 'oci') {
-                      const saved = await neonAuth.loadOciConfig();
-                      if (!saved?.tenancyOcid || !saved?.userOcid || !saved?.compartmentOcid || !saved?.fingerprint || !saved?.privateKeyPem) throw new Error('Save your OCI credentials before continuing.');
-                    } else {
-                      const auth = await window.mcServerAPI.checkCloudCredentials(hostService as 'aws' | 'gcp' | 'azure');
-                      if (!auth.success) throw new Error(auth.message);
-                    }
-                  }
-                  if (wizardStep === 0 && networkAccess === 'tailscale') {
-                    const status = await window.mcServerAPI.getTailscaleStatus();
-                    if (!status.installed) throw new Error(`Install Tailscale first: ${status.installCommand}`);
-                    if (!status.connected) throw new Error('Sign in to Tailscale before continuing.');
-                  }
-                  setWizardStep(step => Math.min(2, step + 1));
-                } catch (error: any) { notifyError(error.message || 'Please complete this step first.'); }
-              }}>Continue <span aria-hidden="true">→</span></button>
+              <button type="button" className="cli-btn" disabled={isSubmitting} onClick={handleContinue}>Continue <span aria-hidden="true">→</span></button>
             ) : (
-              <button type="submit" className="cli-btn" disabled={isSubmitting}>
+              <button type="button" className="cli-btn" disabled={isSubmitting} onClick={handleCreateNow}>
                 <Download size={13} /> {isSubmitting ? 'Creating...' : 'Create & Install Server'}
               </button>
             )}

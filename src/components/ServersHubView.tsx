@@ -54,14 +54,18 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
   const [activeFilter, setActiveFilter] = useState<FilterKey>('all');
 
   const getMinecraftAddress = (server: ServerConfig) => {
+    const isLocal = !server.hostService || server.hostService === 'local';
+    if (isLocal && server.networkAccess !== 'playit') {
+      return server.port === 25565 ? 'localhost' : `localhost:${server.port}`;
+    }
     if (server.tunnelAddress) {
       return cleanMinecraftAddress(server.tunnelAddress);
     }
-    if (ociConfig?.tunnelAddress) {
+    if (!isLocal && ociConfig?.tunnelAddress) {
       return cleanMinecraftAddress(ociConfig.tunnelAddress);
     }
-    const rawIp = cleanMinecraftAddress(ociConfig?.instanceIp);
-    const ip = rawIp && rawIp.length > 0 ? rawIp : '127.0.0.1';
+    const rawIp = !isLocal ? cleanMinecraftAddress(ociConfig?.instanceIp) : '';
+    const ip = rawIp && rawIp.length > 0 ? rawIp : 'localhost';
     return server.port === 25565 ? ip : `${ip}:${server.port}`;
   };
 
@@ -252,17 +256,16 @@ export const ServersHubView: React.FC<ServersHubViewProps> = ({
                             </div>
                           </td>
                           <td onClick={(e) => e.stopPropagation()}>
-                            {isOnline ? (
+                            {isOnline || isStarting || s.status === 'stopping' ? (
                               <button
                                 type="button"
                                 className="cli-btn cli-btn-danger"
                                 style={{ padding: '4px 10px', fontSize: '11px', borderRadius: '999px' }}
                                 onClick={() => onStopServer(s.id)}
+                                disabled={s.status === 'stopping'}
                               >
-                                <Square size={10} /> Stop
+                                <Square size={10} /> {s.status === 'stopping' ? 'Stopping' : 'Stop'}
                               </button>
-                            ) : isStarting ? (
-                              <span className="status-badge status-starting">Starting</span>
                             ) : (
                               <button
                                 type="button"

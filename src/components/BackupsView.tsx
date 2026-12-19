@@ -54,14 +54,14 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
   const handleCreateSnapshot = async () => {
     if (!server) return;
     setCreating(true);
-    setStatusMsg('[COMPRESSING] Creating world snapshot archive...');
+    setStatusMsg('Creating world snapshot archive...');
     try {
       const res = await window.mcServerAPI.createBackup(server.id, snapshotName || 'manual');
-      setStatusMsg(`[SUCCESS] Snapshot created: ${res.fileName}`);
+      setStatusMsg(`Snapshot created: ${res.fileName}`);
       setSnapshotName('');
       refreshBackups();
     } catch (e: any) {
-      setStatusMsg(`[ERROR] Failed creating backup: ${e.message}`);
+      setStatusMsg(`Failed creating backup: ${e.message}`);
     } finally {
       setCreating(false);
     }
@@ -83,12 +83,12 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
     }
 
     setRestoring(true);
-    setStatusMsg(`[EXTRACTING] Restoring archive ${fileName}...`);
+    setStatusMsg(`Restoring archive ${fileName}...`);
     try {
       await window.mcServerAPI.restoreBackup(server.id, fileName);
-      setStatusMsg(`[SUCCESS] Successfully restored world snapshot from ${fileName}!`);
+      setStatusMsg(`Successfully restored world snapshot from ${fileName}.`);
     } catch (e: any) {
-      setStatusMsg(`[ERROR] Restore failed: ${e.message}`);
+      setStatusMsg(`Restore failed: ${e.message}`);
     } finally {
       setRestoring(false);
     }
@@ -246,7 +246,7 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ server, googleDrivePat
             onClick={async () => {
               if (!server) return;
               const res = await window.mcServerAPI.exportWorldSave(server.id);
-              setStatusMsg(res.success ? `[EXPORTED] World saved to ${res.filePath}` : `[ERROR] ${res.message}`);
+              setStatusMsg(res.success ? `World saved to ${res.filePath}` : `${res.message}`);
             }}
           >
             <Download size={11} /> Export World .zip

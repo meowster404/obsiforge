@@ -21,7 +21,7 @@ import { ProviderCredentialsModal } from './components/ProviderCredentialsModal'
 import { AppSettingsModal } from './components/AppSettingsModal';
 import { CustomDialogModal } from './components/CustomDialogModal';
 import { AppPreferences, loadAppPreferences, applyAppPreferences } from './utils/appPreferences';
-import { ToastItem, subscribeToasts, dismissToast, notifyError, notifySuccess } from './utils/toast';
+import { ToastItem, subscribeToasts, dismissToast, notifyError, notifySuccess, notifyInfo } from './utils/toast';
 import { customConfirm } from './utils/dialog';
 import { gitHubUpdater, UpdateInfo } from './services/updater';
 import { neonAuth, ObsiUser, OciGuiConfig } from './services/neonAuth';
@@ -97,7 +97,7 @@ export const App: React.FC = () => {
           if (updated && window.mcServerAPI?.updateDiscordRpc) {
             window.mcServerAPI.updateDiscordRpc({
               active: status === 'running',
-              details: `ObsiForge v2.0.0b // ${updated.name}`,
+              details: `ObsiForge v2.1.0b // ${updated.name}`,
               state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
             }).catch(() => {});
           }
@@ -150,6 +150,22 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Keep console logs synced with the active server's buffered history
+  useEffect(() => {
+    if (!currentServer || !window.mcServerAPI?.getServerLogs) return;
+    let cancelled = false;
+    window.mcServerAPI.getServerLogs(currentServer.id)
+      .then((buffered) => {
+        if (!cancelled && Array.isArray(buffered)) {
+          setLogs(buffered);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentServer?.id]);
+
   // Actions
   const handleStartServer = async () => {
     if (!currentServer) return;
@@ -165,12 +181,22 @@ export const App: React.FC = () => {
 
   const handleStopServer = async () => {
     if (!currentServer) return;
-    await window.mcServerAPI.stopServer(currentServer.id);
+    try {
+      const res = await window.mcServerAPI.stopServer(currentServer.id);
+      if (!res.success) notifyError(res.message || 'Failed to stop server.');
+    } catch (err: any) {
+      notifyError(err.message || 'Unexpected error stopping server.');
+    }
   };
 
   const handleRestartServer = async () => {
     if (!currentServer) return;
-    await window.mcServerAPI.restartServer(currentServer.id);
+    try {
+      const res = await window.mcServerAPI.restartServer(currentServer.id);
+      if (!res.success) notifyError(res.message || 'Failed to restart server.');
+    } catch (err: any) {
+      notifyError(err.message || 'Unexpected error restarting server.');
+    }
   };
 
   const handleKillServer = async () => {
@@ -181,7 +207,12 @@ export const App: React.FC = () => {
       danger: true
     });
     if (ok) {
-      await window.mcServerAPI.killServer(currentServer.id);
+      try {
+        const res = await window.mcServerAPI.killServer(currentServer.id);
+        if (!res.success) notifyError(res.message || 'Failed to kill server.');
+      } catch (err: any) {
+        notifyError(err.message || 'Unexpected error killing server.');
+      }
     }
   };
 
@@ -213,18 +244,57 @@ export const App: React.FC = () => {
 
     // Install selected starter mods/plugins before starting the server.
     // The server stays stopped if any core install step fails.
-    // Auto-install compatible starter mods/plugins from Modrinth if selected
+    // Auto-install compatible starter mods/plugins & required dependencies from Modrinth/CurseForge if selected
     if (!config.modpackUrl && starterMods.length > 0 && window.mcServerAPI?.installAddonFromUrl) {
       const verMatch = (created.mcVersion || '').match(/(\d+\.\d+(?:\.\d+)?)/);
       const cleanVer = verMatch ? verMatch[1] : '';
+      const queue = [...starterMods];
+      const processed = new Set<string>();
       let installedCount = 0;
       const failedMods: string[] = [];
-      for (const slug of starterMods) {
+      const cfConfig = queue.some(s => s.startsWith('cf:')) ? await neonAuth.loadOciConfig().catch(() => null) : null;
+      const cfKey = cfConfig?.curseForgeApiKey?.trim() || '';
+
+      while (queue.length > 0) {
+        const slugOrId = queue.shift()!;
+        if (processed.has(slugOrId)) continue;
+        processed.add(slugOrId);
         try {
-          const res = await fetch(`https://api.modrinth.com/v2/project/${slug}/version`);
+          if (slugOrId.startsWith('cf:')) {
+            const modId = Number(slugOrId.slice(3));
+            if (!cfKey || !Number.isFinite(modId)) {
+              failedMods.push(slugOrId);
+              continue;
+            }
+            const loaderMap: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+            const filesUrl = new URL(`https://api.curseforge.com/v1/mods/${modId}/files`);
+            filesUrl.searchParams.set('pageSize', '25');
+            if (cleanVer) filesUrl.searchParams.set('gameVersion', cleanVer);
+            if (loaderMap[created.engine]) filesUrl.searchParams.set('modLoaderType', String(loaderMap[created.engine]));
+            const cfRes = await fetch(filesUrl.toString(), {
+              headers: { 'x-api-key': cfKey, Accept: 'application/json' }
+            });
+            const cfData = await cfRes.json();
+            const file = (cfData?.data || []).find((f: any) => f.isAvailable !== false && f.downloadUrl && f.fileName);
+            if (file) {
+              notifyInfo(`Downloading ${file.fileName}...`);
+              await window.mcServerAPI.installAddonFromUrl(created.id, file.downloadUrl, file.fileName);
+              installedCount++;
+              const reqDeps = (file.dependencies || []).filter((d: any) => d.relationType === 3 && d.modId);
+              for (const dep of reqDeps) {
+                const depKey = `cf:${dep.modId}`;
+                if (!processed.has(depKey)) queue.push(depKey);
+              }
+            } else {
+              failedMods.push(slugOrId);
+            }
+            continue;
+          }
+
+          const res = await fetch(`https://api.modrinth.com/v2/project/${slugOrId}/version`);
           const versions = await res.json();
           if (!Array.isArray(versions)) {
-            failedMods.push(slug);
+            failedMods.push(slugOrId);
             continue;
           }
           const match = versions.find((v: any) => {
@@ -236,17 +306,26 @@ export const App: React.FC = () => {
           }) || versions.find((v: any) => v.loaders?.includes(created.engine) && v.files?.[0]?.url);
           if (match?.files?.[0]) {
             const primary = match.files.find((f: any) => f.primary) || match.files[0];
+            notifyInfo(`Downloading ${primary.filename}...`);
             await window.mcServerAPI.installAddonFromUrl(created.id, primary.url, primary.filename);
             installedCount++;
+
+            // Enqueue required dependencies automatically
+            const reqDeps = (match.dependencies || []).filter((d: any) => d.dependency_type === 'required' && d.project_id);
+            for (const dep of reqDeps) {
+              if (!processed.has(dep.project_id)) {
+                queue.push(dep.project_id);
+              }
+            }
           } else {
-            failedMods.push(slug);
+            failedMods.push(slugOrId);
           }
         } catch {
-          failedMods.push(slug);
+          failedMods.push(slugOrId);
         }
       }
-      if (installedCount > 0) notifySuccess(`Installed ${installedCount} starter mod(s) for ${created.name}.`);
-      if (failedMods.length > 0) notifyError(`Could not install starter mod(s): ${failedMods.join(', ')}`);
+      if (installedCount > 0) notifySuccess(`Installed ${installedCount} mod(s) & dependencies for ${created.name}.`);
+      if (failedMods.length > 0) notifyError(`Could not install mod(s): ${failedMods.join(', ')}`);
     }
     const startResult = await window.mcServerAPI.startServer(created.id);
     if (!startResult.success) notifyError(startResult.message || 'Server was created, but automatic startup failed. You can start it from the server dashboard.');
@@ -358,7 +437,6 @@ export const App: React.FC = () => {
           setCurrentServer(s);
           setIsManagingServer(true);
           setActiveTab('config');
-          setLogs([]);
         }}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onOpenAuthModal={() => setIsAuthModalOpen(true)}
@@ -383,7 +461,6 @@ export const App: React.FC = () => {
           onSelectServer={(s) => {
             setCurrentServer(s);
             setIsManagingServer(true);
-            setLogs([]);
           }}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
           onStartServer={handleStartServer}
@@ -449,7 +526,6 @@ export const App: React.FC = () => {
               setCurrentServer(s);
               setIsManagingServer(true);
               setActiveTab('config');
-              setLogs([]);
             }}
             onOpenCreateModal={() => { setCreateInitialService('local'); setIsCreateModalOpen(true); }}
             onStartServer={async (id) => {
@@ -477,7 +553,6 @@ export const App: React.FC = () => {
             {activeTab === 'players' && (
               <PlayersView
                 server={currentServer}
-                currentUser={currentUser}
                 onSendCommand={handleSendCommand}
               />
             )}
@@ -505,6 +580,7 @@ export const App: React.FC = () => {
               <CloudNetworkView
                 server={currentServer}
                 onConfigUpdated={(cfg) => setOciConfig(cfg)}
+                onServerUpdated={handleUpdateServerConfig}
               />
             )}
 
@@ -680,8 +756,8 @@ export const App: React.FC = () => {
               className="cli-pane"
               style={{
                 padding: '10px 14px',
-                borderColor: t.type === 'error' ? 'rgba(239, 68, 68, 0.5)' : t.type === 'success' ? 'rgba(34, 197, 94, 0.5)' : 'var(--accent-border)',
-                background: 'var(--bg-pane)',
+                borderColor: t.type === 'error' ? 'var(--error-border)' : t.type === 'success' ? 'var(--primary-border)' : 'var(--accent-border)',
+                background: 'var(--bg-elevated)',
                 boxShadow: 'var(--shadow-md)',
                 display: 'flex',
                 flexDirection: 'row',
@@ -690,8 +766,17 @@ export const App: React.FC = () => {
                 gap: '10px'
               }}
             >
-              <span style={{ fontSize: '12px', color: t.type === 'error' ? 'var(--error)' : t.type === 'success' ? 'var(--primary)' : 'var(--text-primary)' }}>
-                {t.message}
+              <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-primary)' }}>
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    flexShrink: 0,
+                    background: t.type === 'error' ? 'var(--error)' : t.type === 'success' ? 'var(--primary)' : 'var(--accent-light)'
+                  }}
+                />
+                <span>{t.message}</span>
               </span>
               <button
                 type="button"

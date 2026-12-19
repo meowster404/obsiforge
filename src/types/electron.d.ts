@@ -7,6 +7,7 @@ export interface ServerConfig {
   minRam: number;
   maxRam: number;
   javaPath: string;
+  javaMajor?: number;
   jarFile: string;
   launchMode?: 'jar' | 'script' | 'native';
   launchFile?: string;
@@ -121,11 +122,13 @@ export interface McServerAPI {
   createServer: (config: Partial<ServerConfig> & { downloadEngine?: boolean; gamemode?: string; hardcore?: boolean; difficulty?: string; maxPlayers?: number; motd?: string; seed?: string }) => Promise<ServerConfig>;
   updateServer: (serverId: string, data: Partial<ServerConfig>) => Promise<ServerConfig | null>;
   deleteServer: (serverId: string) => Promise<boolean>;
+  updateServerMcVersion: (serverId: string, targetMcVersion: string) => Promise<{ success: boolean; mcVersion?: string; javaPath?: string; javaMajor?: number; message?: string }>;
 
   startServer: (serverId: string) => Promise<{ success: boolean; pid?: number; message?: string }>;
   stopServer: (serverId: string) => Promise<{ success: boolean; message?: string }>;
-  restartServer: (serverId: string) => Promise<{ success: boolean }>;
-  killServer: (serverId: string) => Promise<{ success: boolean }>;
+  restartServer: (serverId: string) => Promise<{ success: boolean; message?: string; pid?: number }>;
+  killServer: (serverId: string) => Promise<{ success: boolean; message?: string }>;
+  getServerLogs: (serverId: string) => Promise<ServerLog[]>;
   sendCommand: (serverId: string, command: string) => Promise<{ success: boolean; message?: string }>;
   getServerStatus: (serverId: string) => Promise<{ serverId: string; status: string; pid: number | null }>;
 
@@ -162,13 +165,13 @@ export interface McServerAPI {
   stopPlayitTunnel: () => Promise<{ success: boolean }>;
 
   // Aternos Wake-on-Join Proxy
-  startAternosWakeProxy: (config: { listenPort: number; aternosHost: string; aternosPort: number; aternosUrl?: string; wakeWebhookUrl?: string }) => Promise<{ success: boolean; message?: string }>;
+  startAternosWakeProxy: (config: { listenPort: number; serverId?: string; aternosHost: string; aternosPort: number; aternosUrl?: string; wakeWebhookUrl?: string }) => Promise<{ success: boolean; message?: string }>;
   stopAternosWakeProxy: () => Promise<{ success: boolean }>;
   getAternosWakeStatus: () => Promise<{ running: boolean; listenPort?: number; aternosHost?: string; aternosPort?: number }>;
   onAternosWakeLog: (callback: (data: string) => void) => () => void;
 
   // Java Runtime Manager
-  installPortableJava: (majorVersion: number) => Promise<{ success: boolean; javaPath?: string; message?: string }>;
+  installPortableJava: (majorVersion: number, serverId?: string) => Promise<{ success: boolean; javaPath?: string; message?: string }>;
   installSystemJavaWinget: () => Promise<{ success: boolean; message?: string }>;
 
   // Crossplay (GeyserMC + Floodgate)

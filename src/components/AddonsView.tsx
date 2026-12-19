@@ -72,6 +72,15 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
   } | null>(null);
 
   const [installStatusMsg, setInstallStatusMsg] = useState<string>('');
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [modUpdates, setModUpdates] = useState<Array<{
+    addonFile: string;
+    projectTitle: string;
+    newFileName: string;
+    versionNumber: string;
+    downloadUrl: string;
+  }>>([]);
+  const [updatingModFile, setUpdatingModFile] = useState<string | null>(null);
 
   const isPluginEngine = ['paper', 'purpur', 'spigot'].includes(server?.engine || '');
 
@@ -216,8 +225,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
       }
 
       const res = await axios.get('https://api.modrinth.com/v2/search', {
-        params,
-        headers: { 'User-Agent': 'ObsiForge-Minecraft-Engine/1.0' }
+        params
       });
 
       const hits: ModrinthHit[] = res.data.hits.map((h: any) => ({
@@ -273,6 +281,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
     const fetchCatalog = async () => {
       try {
         const facets: string[][] = [];
+        const cleanVer = extractCleanMcVersion(server?.mcVersion);
         if (contentType !== 'all') {
           facets.push([`project_type:${contentType}`]);
         }
@@ -287,32 +296,46 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
             facets.push(['categories:neoforge']);
           }
         }
+        if (cleanVer && ['mod', 'plugin', 'modpack', 'all'].includes(contentType)) {
+          facets.push([`versions:${cleanVer}`]);
+        }
         const params: any = {
           query: searchQuery.trim(),
           index: sortBy,
-          limit: 24
+          limit: 30
         };
         if (facets.length > 0) params.facets = JSON.stringify(facets);
         const res = await axios.get('https://api.modrinth.com/v2/search', {
-          params,
-          headers: { 'User-Agent': 'ObsiForge-Minecraft-Engine/1.0' }
+          params
         });
         if (!isCancelled) {
-          const hits: ModrinthHit[] = res.data.hits.map((h: any) => ({
-            project_id: h.project_id,
-            slug: h.slug,
-            title: h.title,
-            description: h.description,
-            icon_url: h.icon_url,
-            downloads: h.downloads || 0,
-            follows: h.follows || 0,
-            author: h.author || 'Author',
-            project_type: h.project_type,
-            categories: h.categories || [],
-            versions: h.versions || [],
-            latest_version: h.latest_version || 'Latest',
-            date_modified: h.date_modified
-          }));
+          const hits: ModrinthHit[] = res.data.hits
+            .map((h: any) => ({
+              project_id: h.project_id,
+              slug: h.slug,
+              title: h.title,
+              description: h.description,
+              icon_url: h.icon_url,
+              downloads: h.downloads || 0,
+              follows: h.follows || 0,
+              author: h.author || 'Author',
+              project_type: h.project_type,
+              categories: h.categories || [],
+              versions: h.versions || [],
+              latest_version: h.latest_version || 'Latest',
+              date_modified: h.date_modified
+            }))
+            .filter((h: ModrinthHit) => {
+              if (!server) return true;
+              const verOk = !cleanVer || h.versions.length === 0 || h.versions.includes(cleanVer);
+              const loaderOk =
+                ['paper', 'purpur', 'spigot'].includes(server.engine)
+                  ? h.categories.some(c => ['paper', 'spigot', 'purpur', 'bukkit'].includes(c))
+                  : server.engine === 'fabric'
+                    ? h.categories.includes('fabric') || h.categories.includes('quilt')
+                    : h.categories.includes(server.engine);
+              return verOk && (['resourcepack', 'shader'].includes(h.project_type) || loaderOk);
+            });
           setSearchResults(hits);
         }
       } catch (err) {
@@ -483,7 +506,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                   downloadUrl: depDownloadUrl
                 });
               }
-            } catch {}
+            } catch { }
           }
         }
       }
@@ -511,13 +534,13 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
 
   const executeDownload = async (url: string, fileName: string, title: string) => {
     if (!server) return;
-    setInstallStatusMsg(`[DOWNLOADING] ${fileName}...`);
+    setInstallStatusMsg(`Downloading ${fileName}...`);
     try {
       await window.mcServerAPI.installAddonFromUrl(server.id, url, fileName);
-      setInstallStatusMsg(`[SUCCESS] Installed "${title}" into server!`);
+      setInstallStatusMsg(`Installed "${title}" into server.`);
       loadInstalledAddons();
     } catch (e: any) {
-      setInstallStatusMsg(`[ERROR] Download failed: ${e.message}`);
+      setInstallStatusMsg(`Download failed: ${e.message}`);
     }
   };
 
@@ -531,11 +554,11 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
 
     // Install required dependencies
     for (const dep of requiredDeps) {
-      setInstallStatusMsg(`[DOWNLOADING DEPENDENCY] ${dep.title}...`);
+      setInstallStatusMsg(`Downloading dependency ${dep.title}...`);
       await executeDownload(dep.downloadUrl, dep.fileName, dep.title);
     }
 
-    setInstallStatusMsg(`[SUCCESS] Installed "${targetMod.title}" + ${requiredDeps.length} required dependencies!`);
+    setInstallStatusMsg(`Installed "${targetMod.title}" + ${requiredDeps.length} required dependencies.`);
     loadInstalledAddons();
   };
 
@@ -574,7 +597,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
               });
             }
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -587,7 +610,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
     setDragDepPrompt(null);
 
     for (const dep of depsToInstall) {
-      setInstallStatusMsg(`[RESOLVING DEPENDENCY] Searching Modrinth for "${dep}"...`);
+      setInstallStatusMsg(`Searching Modrinth for "${dep}"...`);
       try {
         const searchRes = await axios.get('https://api.modrinth.com/v2/search', {
           params: { query: dep, limit: 1 }
@@ -596,7 +619,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           const hit = searchRes.data.hits[0];
           await handleInstallClick(hit);
         }
-      } catch {}
+      } catch { }
     }
   };
 
@@ -675,10 +698,11 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
       {installStatusMsg && (
         <div style={{
           padding: '8px 12px',
-          background: 'rgba(51, 255, 0, 0.08)',
-          border: '1px solid var(--border)',
+          background: 'var(--primary-soft)',
+          border: '1px solid var(--primary-border)',
+          borderRadius: 'var(--radius-sm)',
           color: 'var(--primary)',
-          fontSize: '11px',
+          fontSize: '11.5px',
           display: 'flex',
           alignItems: 'center',
           gap: '8px'
@@ -767,8 +791,8 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                 proj.project_type === 'modpack'
                   ? ['fabric', 'forge', 'neoforge'].includes(server.engine)
                   : server.engine === 'vanilla' ||
-                    proj.categories.includes(server.engine) ||
-                    (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
+                  proj.categories.includes(server.engine) ||
+                  (['paper', 'purpur'].includes(server.engine) && proj.categories.includes('spigot'))
               ) : true;
 
               return (
@@ -781,8 +805,8 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                         style={{ width: '42px', height: '42px', objectFit: 'contain', border: '1px solid var(--border)' }}
                       />
                     ) : (
-                      <div style={{ width: '42px', height: '42px', background: '#071707', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Package size={22} color="var(--primary)" />
+                      <div style={{ width: '42px', height: '42px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <Package size={22} color="var(--accent-light)" />
                       </div>
                     )}
 
@@ -800,13 +824,13 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '11px', color: '#aaa', margin: '8px 0', minHeight: '34px', lineHeight: '1.4', flex: 1 }}>
+                  <div className="text-muted" style={{ fontSize: '11px', margin: '8px 0', minHeight: '34px', lineHeight: '1.4', flex: 1 }}>
                     {proj.description.slice(0, 100)}...
                   </div>
 
                   {/* Badges */}
                   <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                    <span className="status-badge" style={{ borderColor: '#333', fontSize: '9px' }}>
+                    <span className="status-badge status-stopped" style={{ fontSize: '9px' }}>
                       {proj.project_type.toUpperCase()}
                     </span>
                     {proj.categories.slice(0, 3).map(c => (
@@ -825,7 +849,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed #143314', paddingTop: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed var(--border)', paddingTop: '8px' }}>
                     <a
                       href={`https://modrinth.com/${proj.project_type}/${proj.slug}`}
                       target="_blank"
@@ -885,7 +909,92 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           <div className="cli-pane">
             <div className="cli-pane-header">
               <span>&gt; INSTALLED ADDONS &amp; ACTIVE TOGGLES ({installedAddons.length})</span>
-              <span className="text-muted">LOCATION: /{isPluginEngine ? 'plugins' : 'mods'}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="cli-btn cli-btn-secondary"
+                  style={{ padding: '3px 10px', fontSize: '11px' }}
+                  disabled={!server || checkingUpdates || installedAddons.length === 0}
+                  onClick={async () => {
+                    if (!server) return;
+                    setCheckingUpdates(true);
+                    setModUpdates([]);
+                    setInstallStatusMsg(`Checking Modrinth for updates compatible with MC ${extractCleanMcVersion(server.mcVersion) || server.mcVersion}...`);
+                    try {
+                      const cleanVer = extractCleanMcVersion(server.mcVersion);
+                      const loaderAliases = ['paper', 'purpur', 'spigot'].includes(server.engine)
+                        ? ['paper', 'purpur', 'spigot', 'bukkit']
+                        : [server.engine];
+                      const found: typeof modUpdates = [];
+                      for (const addon of installedAddons) {
+                        const baseName = addon.name.replace(/\.jar$/i, '').split(/[-_+]/)[0];
+                        if (!baseName || baseName.length < 2) continue;
+                        try {
+                          const sRes = await axios.get('https://api.modrinth.com/v2/search', {
+                            params: { query: baseName, limit: 3 },
+                            timeout: 8000
+                          });
+                          const hit = (sRes.data?.hits || [])[0];
+                          if (!hit) continue;
+                          const vRes = await axios.get(`https://api.modrinth.com/v2/project/${hit.project_id}/version`, { timeout: 8000 });
+                          const match = (Array.isArray(vRes.data) ? vRes.data : []).find((v: any) => {
+                            const lOk = !v.loaders?.length || v.loaders.some((l: string) => loaderAliases.includes(l));
+                            const mcOk = !cleanVer || v.game_versions?.includes(cleanVer);
+                            return lOk && mcOk && v.files?.length > 0;
+                          });
+                          const primary = match?.files?.find((f: any) => f.primary) || match?.files?.[0];
+                          if (primary && primary.filename !== addon.name) {
+                            found.push({
+                              addonFile: addon.fileName,
+                              projectTitle: hit.title,
+                              newFileName: primary.filename,
+                              versionNumber: match.version_number || 'Latest',
+                              downloadUrl: primary.url
+                            });
+                          }
+                        } catch {}
+                      }
+                      setModUpdates(found);
+                      setInstallStatusMsg(
+                        found.length > 0
+                          ? `Found ${found.length} compatible mod/plugin update(s).`
+                          : 'All detected mods/plugins are up to date for this Minecraft version.'
+                      );
+                    } finally {
+                      setCheckingUpdates(false);
+                    }
+                  }}
+                >
+                  <RefreshCw size={11} className={checkingUpdates ? 'animate-spin' : ''} />
+                  <span>{checkingUpdates ? 'Checking...' : 'Check Mod Updates'}</span>
+                </button>
+                {modUpdates.length > 0 && (
+                  <button
+                    type="button"
+                    className="cli-btn"
+                    style={{ padding: '3px 10px', fontSize: '11px' }}
+                    disabled={Boolean(updatingModFile)}
+                    onClick={async () => {
+                      if (!server) return;
+                      for (const upd of modUpdates) {
+                        setUpdatingModFile(upd.addonFile);
+                        setInstallStatusMsg(`Downloading update: ${upd.projectTitle} (${upd.newFileName})...`);
+                        try {
+                          await window.mcServerAPI.deleteAddon(server.id, upd.addonFile);
+                          await window.mcServerAPI.installAddonFromUrl(server.id, upd.downloadUrl, upd.newFileName);
+                        } catch {}
+                      }
+                      setUpdatingModFile(null);
+                      setModUpdates([]);
+                      await loadInstalledAddons();
+                      setInstallStatusMsg('Updated all compatible mods/plugins.');
+                    }}
+                  >
+                    <Download size={11} /> Update All ({modUpdates.length})
+                  </button>
+                )}
+                <span className="text-muted">LOCATION: /{isPluginEngine ? 'plugins' : 'mods'}</span>
+              </div>
             </div>
             <div style={{ overflowX: 'auto' }}>
               <table className="cli-table">
@@ -963,10 +1072,10 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           justifyContent: 'center',
           zIndex: 10000
         }}>
-          <div className="cli-pane" style={{ width: '540px', maxWidth: '90vw', padding: '0', border: '1px solid var(--secondary)' }}>
-            <div className="cli-pane-header" style={{ background: '#1c1305', borderBottom: '1px solid var(--secondary)' }}>
+          <div className="cli-pane" style={{ width: '540px', maxWidth: '90vw', padding: '0', border: '1px solid var(--secondary-border)' }}>
+            <div className="cli-pane-header" style={{ background: 'var(--secondary-soft)', borderBottom: '1px solid var(--secondary-border)' }}>
               <span className="text-amber" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <AlertTriangle size={15} /> [!] DEPENDENCY RESOLVER ALERT
+                <AlertTriangle size={15} /> Dependency Resolver Alert
               </span>
               <span className="text-muted">MODRINTH API</span>
             </div>
@@ -976,7 +1085,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                 "{dependencyModal.targetMod.title}" requires the following core dependencies:
               </div>
 
-              <div style={{ background: '#050a05', border: '1px solid var(--border)', padding: '10px', marginBottom: '14px' }}>
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px', marginBottom: '14px' }}>
                 {dependencyModal.requiredDeps.map((dep, idx) => (
                   <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', marginBottom: '4px' }}>
                     <CheckCircle size={13} color="var(--primary)" />
@@ -1019,10 +1128,10 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
           justifyContent: 'center',
           zIndex: 10000
         }}>
-          <div className="cli-pane" style={{ width: '540px', maxWidth: '90vw', padding: '0', border: '1px solid var(--secondary)' }}>
-            <div className="cli-pane-header" style={{ background: '#1c1305', borderBottom: '1px solid var(--secondary)' }}>
+          <div className="cli-pane" style={{ width: '540px', maxWidth: '90vw', padding: '0', border: '1px solid var(--secondary-border)' }}>
+            <div className="cli-pane-header" style={{ background: 'var(--secondary-soft)', borderBottom: '1px solid var(--secondary-border)' }}>
               <span className="text-amber" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <AlertTriangle size={15} /> [!] MISSING DEPENDENCY DETECTED FROM JAR
+                <AlertTriangle size={15} /> Missing Dependency Detected from JAR
               </span>
               <span className="text-muted">JAR METADATA ANALYZER</span>
             </div>
@@ -1032,7 +1141,7 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
                 The uploaded file "{dragDepPrompt.fileName}" declares dependencies that are not yet installed:
               </div>
 
-              <div style={{ background: '#050a05', border: '1px solid var(--border)', padding: '10px', marginBottom: '14px' }}>
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px', marginBottom: '14px' }}>
                 {dragDepPrompt.requiredDeps.map((dep, idx) => (
                   <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', marginBottom: '4px' }}>
                     <span className="text-amber">&gt;</span>

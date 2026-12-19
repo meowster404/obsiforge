@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ServerConfig, ServerLog } from '../types/electron';
 import { getLineColor, getLogLevel } from '../utils/ansi';
-import { Send, Download, Trash2, ArrowDownCircle } from 'lucide-react';
+import { Send, Download, Trash2, ArrowDownCircle, Copy, Check } from 'lucide-react';
+import { notifyError } from '../utils/toast';
 
 interface ConsoleViewProps {
   server: ServerConfig | null;
@@ -22,6 +23,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   const [filterLevel, setFilterLevel] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [copied, setCopied] = useState<'logs' | 'errors' | null>(null);
+  const copyFeedbackTimer = useRef<number | null>(null);
 
   const consoleEndRef = useRef<HTMLDivElement>(null);
 
@@ -73,6 +76,48 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyLogs = async (kind: 'logs' | 'errors') => {
+    const items = kind === 'errors'
+      ? logs.filter(item => getLogLevel(item.line) === 'ERROR')
+      : filteredLogs;
+    const text = items.map(l => `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.line}`).join('\n');
+    const ok = await copyToClipboard(`ObsiForge Console (${server?.name || 'server'}) — ${new Date().toISOString()}\n${text}`);
+    if (!ok) {
+      notifyError('Could not copy console logs to clipboard.');
+      return;
+    }
+    setCopied(kind);
+    if (copyFeedbackTimer.current !== null) window.clearTimeout(copyFeedbackTimer.current);
+    copyFeedbackTimer.current = window.setTimeout(() => {
+      setCopied(null);
+      copyFeedbackTimer.current = null;
+    }, 1800);
+  };
+
+  const errorLogCount = logs.filter(item => getLogLevel(item.line) === 'ERROR').length;
 
   const filteredLogs = logs.filter(item => {
     if (filterLevel !== 'ALL') {
@@ -154,6 +199,26 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
             title="Toggle autoscroll"
           >
             <ArrowDownCircle size={12} /> {autoScroll ? 'Autoscroll: On' : 'Autoscroll: Off'}
+          </button>
+          {errorLogCount > 0 && (
+            <button
+              onClick={() => handleCopyLogs('errors')}
+              className="cli-btn cli-btn-muted"
+              style={{ padding: '4px 9px', fontSize: '11px', color: copied === 'errors' ? 'var(--primary)' : 'var(--error, #ff5555)', borderColor: copied === 'errors' ? 'var(--primary)' : undefined }}
+              title="Copy all error lines to share with an AI agent or developer"
+            >
+              {copied === 'errors' ? <Check size={12} /> : <Copy size={12} />}
+              {copied === 'errors' ? 'Copied!' : `Copy Errors (${errorLogCount})`}
+            </button>
+          )}
+          <button
+            onClick={() => handleCopyLogs('logs')}
+            className="cli-btn cli-btn-muted"
+            style={{ padding: '4px 9px', fontSize: '11px' }}
+            title="Copy the visible console logs to clipboard"
+          >
+            {copied === 'logs' ? <Check size={12} /> : <Copy size={12} />}
+            {copied === 'logs' ? 'Copied!' : 'Copy Logs'}
           </button>
           <button
             onClick={handleExportLogs}

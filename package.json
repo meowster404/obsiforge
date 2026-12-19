@@ -1,7 +1,7 @@
 {
   "name": "obsiforge",
   "private": true,
-  "version": "2.0.0b",
+  "version": "2.1.0b",
   "type": "module",
   "main": "electron/main.cjs",
   "description": "ObsiForge - Cyber-Industrial Terminal CLI Minecraft Server Core with Neon DB & Oracle Cloud Integration",
@@ -21,19 +21,13 @@
   "build": {
     "appId": "com.obsiforge.app",
     "productName": "ObsiForge",
+    "publish": null,
     "directories": {
       "output": "release"
     },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json"
-    ],
     "mac": {
       "category": "public.app-category.games",
       "icon": "public/obsiforge-icon.png",
-      "hardenedRuntime": false,
-      "gatekeeperAssess": false,
       "target": [
         {
           "target": "dmg",
@@ -50,7 +44,10 @@
           ]
         }
       ],
-      "artifactName": "${productName} ${version}-${arch}.${ext}"
+      "artifactName": "${productName} ${version}-${arch}.${ext}",
+      "sign": {
+        "hardenedRuntime": false
+      }
     },
     "dmg": {
       "contents": [
@@ -89,6 +86,13 @@
       "uninstallerIcon": "public/obsiforge-icon.ico",
       "installerHeaderIcon": "public/obsiforge-icon.ico",
       "include": "electron/installer.nsh"
+    },
+    "fileOptions": {
+      "files": [
+        "dist/**/*",
+        "electron/**/*",
+        "package.json"
+      ]
     }
   },
   "dependencies": {
@@ -109,11 +113,16 @@
     "concurrently": "^10.0.6",
     "cross-env": "^10.1.0",
     "electron": "^44.9.1",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^27.0.0-alpha.18",
     "oxlint": "^1.88.0",
     "typescript": "~6.0.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vitest": "^5.1.2",
     "wait-on": "^9.5.1"
+  },
+  "overrides": {
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
+    }
   }
 }

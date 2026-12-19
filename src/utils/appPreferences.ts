@@ -7,10 +7,10 @@ export interface AppPreferences {
 }
 
 export const THEME_PRESETS: Record<AppPreferences['theme'], { label: string; accent: string; hover: string; light: string }> = {
-  violet: { label: 'Obsidian Violet', accent: '#7c3aed', hover: '#6d28d9', light: '#a78bfa' },
-  emerald: { label: 'Emerald Forge', accent: '#059669', hover: '#047857', light: '#34d399' },
-  cobalt: { label: 'Cobalt Sky', accent: '#2563eb', hover: '#1d4ed8', light: '#60a5fa' },
-  crimson: { label: 'Crimson Nether', accent: '#e11d48', hover: '#be123c', light: '#fb7185' }
+  violet: { label: 'Obsidian Indigo', accent: '#6366f1', hover: '#4f46e5', light: '#a5b4fc' },
+  emerald: { label: 'Emerald Slate', accent: '#10b981', hover: '#059669', light: '#6ee7b7' },
+  cobalt: { label: 'Cobalt Sky', accent: '#3b82f6', hover: '#2563eb', light: '#93c5fd' },
+  crimson: { label: 'Crimson Rose', accent: '#f43f5e', hover: '#e11d48', light: '#fda4af' }
 };
 
 export function applyAppPreferences(prefs: AppPreferences) {
@@ -20,11 +20,10 @@ export function applyAppPreferences(prefs: AppPreferences) {
   root.style.setProperty('--accent-hover', t.hover);
   root.style.setProperty('--accent-light', t.light);
   root.style.setProperty('--amethyst', t.light);
-  root.style.setProperty('--cyan', t.light);
-  root.style.setProperty('--accent-soft', `${t.accent}29`);
-  root.style.setProperty('--accent-border', `${t.light}73`);
-  root.style.setProperty('--amethyst-soft', `${t.light}24`);
-  root.style.setProperty('--amethyst-border', `${t.light}6b`);
+  root.style.setProperty('--accent-soft', `${t.accent}24`);
+  root.style.setProperty('--accent-border', `${t.light}61`);
+  root.style.setProperty('--amethyst-soft', `${t.light}1f`);
+  root.style.setProperty('--amethyst-border', `${t.light}5c`);
   root.style.setProperty('--base-font-size', prefs.fontSize);
 }
 

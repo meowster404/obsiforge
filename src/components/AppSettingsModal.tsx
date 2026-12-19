@@ -137,16 +137,35 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600 }}>
               <HardDrive size={14} color="var(--amethyst)" /> Minecraft Server Storage
             </div>
-            <div className="text-muted" style={{ fontSize: '11px' }}>Choose a drive or folder for server worlds, files, backups and managed Java runtimes. Existing ObsiForge data is migrated and verified before the old copy is removed.</div>
-            <input type="text" className="cli-input" value={serverDataDir} readOnly />
+            <div className="text-muted" style={{ fontSize: '11px' }}>
+              Click <strong>Choose Folder &amp; Migrate</strong> to pick a drive or folder in File Explorer (e.g. <code>D:\</code>). ObsiForge automatically creates an organized <code>ObsiForgeData</code> subfolder there, migrates and verifies your servers, and cleans up the old copy.
+            </div>
+            <div style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', wordBreak: 'break-all' }}>
+              {serverDataDir || 'Loading...'}
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <button type="button" className="cli-btn cli-btn-muted" onClick={async () => {
-                const result = await window.mcServerAPI.chooseStorageLocation();
-                if (result.success && result.dataDir) {
-                  setServerDataDir(result.dataDir);
-                  setStorageMessage(result.message || `Migrated ${result.migratedServers || 0} server(s).`);
-                } else if (!result.cancelled) setStorageMessage(result.message || 'Storage migration failed.');
-              }}>Choose Folder &amp; Migrate</button>
+              <button
+                type="button"
+                className="cli-btn cli-btn-muted"
+                onClick={async () => {
+                  setStorageMessage('Opening folder picker & migrating...');
+                  try {
+                    const result = await window.mcServerAPI.chooseStorageLocation();
+                    if (result.success && result.dataDir) {
+                      setServerDataDir(result.dataDir);
+                      setStorageMessage(result.message || `Migrated ${result.migratedServers || 0} server(s).`);
+                    } else if (result.cancelled) {
+                      setStorageMessage('');
+                    } else {
+                      setStorageMessage(result.message || 'Storage migration failed.');
+                    }
+                  } catch (err: any) {
+                    setStorageMessage(err?.message || 'Storage migration failed.');
+                  }
+                }}
+              >
+                Choose Folder &amp; Migrate
+              </button>
               {storageMessage && <span className="text-muted" style={{ fontSize: '11px' }}>{storageMessage}</span>}
             </div>
           </div>
@@ -180,18 +199,6 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({
                 onChange={(e) => setDraft({ ...draft, googleDriveWebhook: e.target.value })}
               />
             </div>
-          </div>
-
-          {/* CurseForge API Key */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
-            <div style={{ fontSize: '12.5px', fontWeight: 600 }}>CurseForge API Key (Optional)</div>
-            <input
-              type="password"
-              className="cli-input"
-              placeholder="Paste CurseForge Core API key for CurseForge mod search..."
-              value={draft.curseForgeApiKey || ''}
-              onChange={(e) => setDraft({ ...draft, curseForgeApiKey: e.target.value.trim() })}
-            />
           </div>
 
           {/* Quick Tools */}

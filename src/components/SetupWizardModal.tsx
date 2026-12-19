@@ -59,7 +59,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 ObsiForge Setup &amp; Runtime Installer
               </div>
               <div style={{ fontSize: '11px', color: 'var(--muted-text)' }}>
-                v2.0.0b · Step {step} of 3
+                v2.1.0b · Step {step} of 3
               </div>
             </div>
           </div>
@@ -93,13 +93,13 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                   <p className="text-muted" style={{ fontSize: '12px' }}>
                     {runtimes.length > 0
                       ? `Detected ${runtimes.length} Java runtime(s) on your system.`
-                      : 'No system Java detected yet. Install a portable JDK with one click.'}
+                      : 'Java is installed automatically for each server based on the Minecraft version you choose. Optional shared runtimes:'}
                   </p>
                 </div>
               </div>
 
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[21, 17, 8].map(v => (
+                {[25, 21, 17, 8].map(v => (
                   <button
                     key={v}
                     type="button"
@@ -150,7 +150,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
           {step === 3 && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '10px', padding: '10px 0' }}>
               <CheckCircle2 size={36} color="var(--primary)" />
-              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>ObsiForge v2.0.0b is Ready</h3>
+              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>ObsiForge v2.1.0b is Ready</h3>
               <p className="text-muted" style={{ fontSize: '12px', maxWidth: '420px' }}>
                 Your runtime and control plane are ready. Launch your first Minecraft server node now.
               </p>

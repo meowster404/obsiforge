@@ -101,6 +101,13 @@ export function initializeMockAPIIfNeeded() {
         mockServers = mockServers.filter(s => s.id !== id);
         return true;
       },
+      updateServerMcVersion: async (id, targetMcVersion) => {
+        const idx = mockServers.findIndex(s => s.id === id);
+        if (idx !== -1) {
+          mockServers[idx] = { ...mockServers[idx], mcVersion: targetMcVersion };
+        }
+        return { success: true, mcVersion: targetMcVersion, message: `Updated to ${targetMcVersion}` };
+      },
 
       startServer: async (id) => {
         currentStatus = 'starting';
@@ -151,6 +158,7 @@ export function initializeMockAPIIfNeeded() {
         setTimeout(() => window.mcServerAPI.startServer(id), 2500);
         return { success: true };
       },
+      getServerLogs: async () => [],
 
       killServer: async (id) => {
         currentStatus = 'stopped';
