@@ -63,6 +63,13 @@ export const WatchdogView: React.FC<WatchdogViewProps> = ({ server, onUpdateServ
         severity: 'CRITICAL'
       };
     }
+    if (content.includes('DEDICATED_SERVER') || content.includes('Negative index in crash report handler') || content.includes('net.minecraft.client')) {
+      return {
+        cause: 'CLIENT_ONLY_MOD_ON_SERVER',
+        recommendation: 'A client-side-only mod (e.g. Sodium, Iris, or a rendering/HUD mod) is installed in /mods. Disable or delete client-only mods in Mods & Addons and restart.',
+        severity: 'CRITICAL'
+      };
+    }
     if (content.includes('MixinApplyError') || content.includes('MixinException')) {
       const match = content.match(/([a-zA-Z0-9_-]+\.jar)/i);
       const modName = match ? match[1] : 'Unknown Mod';

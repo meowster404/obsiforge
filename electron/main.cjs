@@ -1534,12 +1534,13 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       }
     });
 
-    if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size === 0) {
+    const finalSize = fs.existsSync(targetPath) ? fs.statSync(targetPath).size : 0;
+    if (finalSize === 0) {
       throw new Error('The downloaded server file is missing or empty.');
     }
     mainWindow?.webContents.send('download:progress', {
       status: 'completed', engine, mcVersion: resolvedVersion, jarName,
-      downloadedBytes, totalBytes: downloadedBytes, percent: 100
+      downloadedBytes: finalSize, totalBytes: finalSize, percent: 100
     });
     return { launchMode: 'jar', launchFile: jarName };
   } catch (err) {

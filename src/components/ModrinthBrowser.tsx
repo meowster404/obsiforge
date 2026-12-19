@@ -31,6 +31,7 @@ interface ModrinthHit {
   project_type: string;
   categories: string[];
   versions: string[];
+  server_side?: string;
 }
 
 type BrowserSource = 'modrinth' | 'curseforge';
@@ -65,6 +66,9 @@ function getLoaderFacets(engine: string): string[] {
 }
 
 function isProjectCompatible(project: ModrinthHit, engine: string, cleanVersion: string): boolean {
+  if (project.server_side === 'unsupported') {
+    return false;
+  }
   const loaderOk =
     project.project_type === 'modpack'
       ? ['fabric', 'forge', 'neoforge'].includes(engine)
@@ -180,7 +184,10 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
           return;
         }
 
-        const facets: string[][] = [[`project_type:${browserType}`]];
+        const facets: string[][] = [
+          [`project_type:${browserType}`],
+          ['server_side:required', 'server_side:optional']
+        ];
         const loaderFacets = getLoaderFacets(engine);
         if (loaderFacets.length > 0) facets.push(loaderFacets);
         if (cleanVersion) {
@@ -207,7 +214,8 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
             author: h.author || 'Author',
             project_type: h.project_type || browserType,
             categories: h.categories || [],
-            versions: h.versions || []
+            versions: h.versions || [],
+            server_side: h.server_side
           }))
           .filter((h: ModrinthHit) => isProjectCompatible(h, engine, cleanVersion));
         setResults(hits);
@@ -221,7 +229,7 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
           if (!cancelled) {
             setResults(
               (fallback.data?.hits || [])
-                .filter((h: any) => h.project_type === browserType)
+                .filter((h: any) => h.project_type === browserType && h.server_side !== 'unsupported')
                 .map((h: any) => ({
                   project_id: h.project_id,
                   slug: h.slug,
@@ -233,7 +241,8 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
                   author: h.author || 'Author',
                   project_type: h.project_type,
                   categories: h.categories || [],
-                  versions: h.versions || []
+                  versions: h.versions || [],
+                  server_side: h.server_side
                 }))
                 .filter((h: ModrinthHit) => isProjectCompatible(h, engine, cleanVersion))
             );

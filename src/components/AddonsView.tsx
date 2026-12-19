@@ -299,6 +299,9 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
         if (cleanVer && ['mod', 'plugin', 'modpack', 'all'].includes(contentType)) {
           facets.push([`versions:${cleanVer}`]);
         }
+        if (['mod', 'plugin', 'modpack', 'all'].includes(contentType)) {
+          facets.push(['server_side:required', 'server_side:optional']);
+        }
         const params: any = {
           query: searchQuery.trim(),
           index: sortBy,
@@ -325,8 +328,9 @@ export const AddonsView: React.FC<AddonsViewProps> = ({ server }) => {
               latest_version: h.latest_version || 'Latest',
               date_modified: h.date_modified
             }))
-            .filter((h: ModrinthHit) => {
+            .filter((h: ModrinthHit & { server_side?: string }) => {
               if (!server) return true;
+              if ((h as any).server_side === 'unsupported') return false;
               const verOk = !cleanVer || h.versions.length === 0 || h.versions.includes(cleanVer);
               const loaderOk =
                 ['paper', 'purpur', 'spigot'].includes(server.engine)
