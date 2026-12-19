@@ -656,8 +656,13 @@ ipcMain.handle('system:open-folder', async (_e, folderPath) => {
 
 ipcMain.handle('system:download-and-install-update', async (_e, downloadUrl) => {
   try {
+    if (!downloadUrl || !/^https?:\/\//i.test(downloadUrl) || !/\.(exe|dmg|zip)(\?.*)?$/i.test(downloadUrl)) {
+      return { success: false, error: 'No valid installer binary URL (.exe, .dmg, or .zip) was found for this release.' };
+    }
     const tempDir = app.getPath('temp');
-    const installerFileName = `ObsiForge-Setup-${Date.now()}.exe`;
+    const urlExtMatch = downloadUrl.match(/\.(exe|dmg|zip)(?:\?.*)?$/i);
+    const ext = urlExtMatch ? urlExtMatch[1].toLowerCase() : (os.platform() === 'win32' ? 'exe' : 'dmg');
+    const installerFileName = `ObsiForge-Setup-${Date.now()}.${ext}`;
     const targetPath = path.join(tempDir, installerFileName);
 
     const writer = fs.createWriteStream(targetPath);
@@ -665,10 +670,18 @@ ipcMain.handle('system:download-and-install-update', async (_e, downloadUrl) => 
       url: downloadUrl,
       method: 'GET',
       responseType: 'stream',
+      maxRedirects: 10,
       headers: {
         'User-Agent': 'ObsiForge-Updater'
       }
     });
+
+    const contentType = String(response.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      writer.close();
+      try { fs.unlinkSync(targetPath); } catch {}
+      return { success: false, error: 'Release asset returned an HTML page instead of an installer binary.' };
+    }
 
     const totalLength = parseInt(response.headers['content-length'] || '0', 10);
     let downloadedLength = 0;

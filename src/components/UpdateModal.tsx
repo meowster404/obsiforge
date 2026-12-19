@@ -55,10 +55,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   };
 
   const handleInstallUpdate = async () => {
-    if (!updateInfo?.downloadUrl) return;
+    if (!updateInfo?.downloadUrl) {
+      setErrorMsg('No direct installer binary was found in this release yet. Try again once the release assets finish uploading.');
+      return;
+    }
 
     const ok = await customConfirm(
-      `Install ObsiForge v${updateInfo.latestVersion}?\n\nObsiForge will download and apply the update silently, then relaunch automatically.`,
+      `Install ObsiForge v${updateInfo.latestVersion}?\n\nObsiForge will download and apply the update silently in-app, then relaunch automatically.`,
       { title: 'Install Update', confirmLabel: 'Update & Restart' }
     );
     if (!ok) return;
@@ -74,8 +77,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           setIsDownloading(false);
         }
       } else {
-        // Fallback for non-electron environment
-        window.open(updateInfo.downloadUrl, '_blank');
+        setErrorMsg('In-app auto-updater is only available in the ObsiForge desktop app.');
         setIsDownloading(false);
       }
     } catch (err: any) {
@@ -251,42 +253,23 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Direct In-App Install Action Buttons */
+                /* Direct In-App Install Action */
                 <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                   <button
-                    className="cli-btn"
+                    className="cli-btn cli-btn-success"
                     style={{
                       flex: 1,
-                      fontWeight: 800,
+                      fontWeight: 700,
                       padding: '10px 16px',
-                      borderColor: 'var(--primary)',
-                      color: 'var(--primary)',
-                      background: 'rgba(51, 255, 0, 0.12)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '8px',
-                      fontSize: '12px'
+                      fontSize: '12.5px'
                     }}
                     onClick={handleInstallUpdate}
                   >
-                    <Rocket size={15} /> [ 🚀 INSTALL UPDATE NOW (IN-APP) ]
-                  </button>
-
-                  <button
-                    className="cli-btn cli-btn-muted"
-                    style={{ fontSize: '11px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    onClick={() => {
-                      const url = updateInfo?.htmlUrl || `https://github.com/${gitHubUpdater.getRepo()}/releases`;
-                      if (window.mcServerAPI?.openExternalUrl) {
-                        window.mcServerAPI.openExternalUrl(url);
-                      } else {
-                        window.open(url, '_blank');
-                      }
-                    }}
-                    title="View release notes on GitHub website"
-                  >
-                    <ArrowUpRight size={13} /> Notes
+                    <Rocket size={15} /> Install Update Now (In-App)
                   </button>
                 </div>
               )}

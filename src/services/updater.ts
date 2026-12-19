@@ -121,24 +121,29 @@ export class GitHubUpdaterService {
       const latestTag = latestRelease.tag_name || latestRelease.name || APP_CURRENT_VERSION;
       const hasUpdate = this.isNewerVersion(latestTag, APP_CURRENT_VERSION);
 
-      // Match installer asset matching current architecture (x64, ia32/x86, arm64)
-      let downloadUrl = latestRelease.html_url;
+      // Match installer asset for current OS and architecture (x64, ia32/x86, arm64)
+      let downloadUrl = '';
       if (Array.isArray(latestRelease.assets) && latestRelease.assets.length > 0) {
-        const exeAssets = latestRelease.assets.filter((a: any) => a.name?.toLowerCase().endsWith('.exe'));
+        let clientPlatform = 'win32';
         let clientArch = 'x64';
         try {
           if ((window as any).mcServerAPI?.getSystemInfo) {
             const sys = await (window as any).mcServerAPI.getSystemInfo();
+            if (sys?.platform) clientPlatform = sys.platform.toLowerCase();
             if (sys?.arch) clientArch = sys.arch.toLowerCase();
           }
         } catch {}
 
-        const matchedAsset = exeAssets.find((a: any) => a.name?.toLowerCase().includes(`-${clientArch}`) || a.name?.toLowerCase().includes(`_${clientArch}`))
-          || (clientArch === 'ia32' ? exeAssets.find((a: any) => a.name?.toLowerCase().includes('x86')) : null)
-          || exeAssets.find((a: any) => a.name?.toLowerCase().includes('x64'))
-          || exeAssets[0];
+        const candidates = clientPlatform === 'darwin'
+          ? latestRelease.assets.filter((a: any) => /\.(dmg|zip)$/i.test(a.name || ''))
+          : latestRelease.assets.filter((a: any) => /\.exe$/i.test(a.name || ''));
 
-        if (matchedAsset && matchedAsset.browser_download_url) {
+        const matchedAsset = candidates.find((a: any) => a.name?.toLowerCase().includes(`-${clientArch}`) || a.name?.toLowerCase().includes(`_${clientArch}`))
+          || (clientArch === 'ia32' ? candidates.find((a: any) => a.name?.toLowerCase().includes('x86')) : null)
+          || candidates.find((a: any) => a.name?.toLowerCase().includes('x64'))
+          || candidates[0];
+
+        if (matchedAsset?.browser_download_url) {
           downloadUrl = matchedAsset.browser_download_url;
         }
       }
