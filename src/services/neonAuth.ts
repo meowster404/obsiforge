@@ -40,6 +40,8 @@ export interface OciGuiConfig {
   awsSecretAccessKey?: string;
   curseForgeApiKey?: string;
   awsInstanceType?: string;
+  awsSshUser?: string;
+  awsSshKeyPath?: string;
   gcpProjectId?: string;
   gcpZone?: string;
   gcpMachineType?: string;

@@ -66,6 +66,8 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     allocatedCpus: 4,
     awsAccessKeyId: '',
     awsInstanceType: 't3.large',
+    awsSshUser: 'ubuntu',
+    awsSshKeyPath: '',
     gcpProjectId: '',
     gcpZone: 'us-central1-a',
     gcpMachineType: 'e2-standard-2',
@@ -988,6 +990,28 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Allocated RAM (GB)</label>
                 <input type="number" className="cli-input" min={1} max={128} value={ociConfig.allocatedRamGb || 8} onChange={(e) => setOciConfig({ ...ociConfig, allocatedRamGb: parseInt(e.target.value, 10) || 8 })} />
+              </div>
+              <div>
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>SSH Username</label>
+                <input type="text" className="cli-input" placeholder="ubuntu (or ec2-user)" value={ociConfig.awsSshUser ?? 'ubuntu'} onChange={(e) => setOciConfig({ ...ociConfig, awsSshUser: e.target.value })} />
+              </div>
+              <div style={{ gridColumn: 'span 2' }}>
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>SSH Private Key (.pem)</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input type="text" className="cli-input" style={{ flex: 1 }} placeholder="Path to minecraft.pem" value={ociConfig.awsSshKeyPath || ''} onChange={(e) => setOciConfig({ ...ociConfig, awsSshKeyPath: e.target.value })} />
+                  <button
+                    type="button"
+                    className="cli-btn cli-btn-muted"
+                    onClick={async () => {
+                      const res = await window.mcServerAPI?.selectPemFile?.();
+                      if (res?.success && res.filePath) {
+                        setOciConfig(prev => ({ ...prev, awsSshKeyPath: res.filePath }));
+                      }
+                    }}
+                  >
+                    Browse .pem
+                  </button>
+                </div>
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', gap: '8px' }}>

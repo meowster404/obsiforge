@@ -101,7 +101,7 @@ export const App: React.FC = () => {
           if (updated && window.mcServerAPI?.updateDiscordRpc) {
             window.mcServerAPI.updateDiscordRpc({
               active: status === 'running',
-              details: `ObsiForge v2.1.6b // ${updated.name}`,
+              details: `ObsiForge v2.1.7b // ${updated.name}`,
               state: `${updated.engine.toUpperCase()} ${updated.mcVersion} (${status.toUpperCase()})`
             }).catch(() => { });
           }
@@ -240,14 +240,7 @@ export const App: React.FC = () => {
     });
     setCurrentServer(created);
     setIsManagingServer(true);
-
-    if (!isLocalHost) {
-      setActiveTab('cloud');
-      notifySuccess(`${created.name} registered for ${String(config.hostService).toUpperCase()}. Complete provisioning in Cloud & Network (no local server process was started).`);
-      return;
-    }
-
-    setActiveTab('config');
+    setActiveTab(isLocalHost ? 'config' : 'cloud');
 
     if (config.modpackUrl && window.mcServerAPI?.installModrinthModpack) {
       const packResult = await window.mcServerAPI.installModrinthModpack(created.id, config.modpackUrl);
@@ -343,6 +336,13 @@ export const App: React.FC = () => {
       if (installedCount > 0) notifySuccess(`Installed ${installedCount} mod(s) & dependencies for ${created.name}.`);
       if (failedMods.length > 0) notifyError(`Could not install mod(s): ${failedMods.join(', ')}`);
     }
+
+    if (!isLocalHost) {
+      setActiveTab('cloud');
+      notifySuccess(`${created.name} registered for ${String(config.hostService).toUpperCase()}. Complete provisioning in Cloud & Network (no local server process was started).`);
+      return;
+    }
+
     const startResult = await window.mcServerAPI.startServer(created.id);
     if (!startResult.success) notifyError(startResult.message || 'Server was created, but automatic startup failed. You can start it from the server dashboard.');
     else {

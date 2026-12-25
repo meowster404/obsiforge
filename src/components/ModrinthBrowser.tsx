@@ -17,6 +17,7 @@ interface ModrinthBrowserProps {
   onToggleSlug: (slug: string) => void;
   selectedModpack: ModpackSelection | null;
   onSelectModpack: (pack: ModpackSelection | null) => void;
+  quickSearch?: { query: string; type?: BrowserType; nonce: number } | null;
 }
 
 interface ModrinthHit {
@@ -91,7 +92,8 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
   selectedSlugs,
   onToggleSlug,
   selectedModpack,
-  onSelectModpack
+  onSelectModpack,
+  quickSearch
 }) => {
   const engineSupported = ['fabric', 'forge', 'neoforge', 'paper', 'purpur', 'spigot'].includes(engine);
   const allowedTypes: BrowserType[] = ['paper', 'purpur', 'spigot'].includes(engine)
@@ -129,6 +131,15 @@ export const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
       setBrowserType(getDefaultType(engine));
     }
   }, [engine, browserType]);
+
+  useEffect(() => {
+    if (!quickSearch) return;
+    if (quickSearch.type && allowedTypes.includes(quickSearch.type)) {
+      setBrowserType(quickSearch.type);
+    }
+    setSearchQuery(quickSearch.query);
+    setDebouncedQuery(quickSearch.query.trim());
+  }, [quickSearch?.nonce]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 350);

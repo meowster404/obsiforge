@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   getStorageLocation: () => ipcRenderer.invoke('storage:get-location'),
   chooseStorageLocation: () => ipcRenderer.invoke('storage:choose-location'),
   checkCloudCredentials: (provider) => ipcRenderer.invoke('system:check-cloud-credentials', provider),
+  selectPemFile: () => ipcRenderer.invoke('system:select-pem-file'),
   detectJavaRuntimes: (requiredMajor) => ipcRenderer.invoke('system:detect-java', requiredMajor),
   openExternalUrl: (url) => ipcRenderer.invoke('system:open-url', url),
   openFolder: (path) => ipcRenderer.invoke('system:open-folder', path),

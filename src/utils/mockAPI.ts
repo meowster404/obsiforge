@@ -64,6 +64,7 @@ export function initializeMockAPIIfNeeded() {
       getStorageLocation: async () => ({ dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data', defaultDataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data' }),
       chooseStorageLocation: async () => ({ success: true, dataDir: 'D:\\ObsiForgeData', migratedServers: mockServers.length, message: 'Mock storage migration completed.' }),
       checkCloudCredentials: async (provider) => ({ success: true, account: 'mock-account', message: `Mock ${provider.toUpperCase()} credentials are configured.` }),
+      selectPemFile: async () => ({ success: true, filePath: 'C:\\Users\\TerminalUser\\Downloads\\minecraft.pem' }),
       detectJavaRuntimes: async (requiredMajor?: number) => [
         { path: 'C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.3.9-hotspot\\bin\\java.exe', version: '21.0.3', majorVersion: 21, label: 'Eclipse Adoptium Java 21' },
         { path: 'C:\\Program Files\\Java\\jdk-17.0.8\\bin\\java.exe', version: '17.0.8', majorVersion: 17, label: 'Oracle Java 17' },

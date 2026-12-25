@@ -69,6 +69,7 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
   const [tailscaleCreateStatus, setTailscaleCreateStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
   const [selectedStarterMods, setSelectedStarterMods] = useState<string[]>([]);
   const [selectedModpack, setSelectedModpack] = useState<ModpackSelection | null>(null);
+  const [quickAddonSearch, setQuickAddonSearch] = useState<{ query: string; type?: 'mod' | 'plugin' | 'modpack'; nonce: number } | null>(null);
   const [downloadEngine, setDownloadEngine] = useState(true);
   const [seed, setSeed] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -677,22 +678,63 @@ export const CreateServerModal: React.FC<CreateServerModalProps> = ({
             </div>
 
             {wizardStep === 2 && (
-              <ModrinthBrowser
-                engine={engine}
-                mcVersion={mcVersion}
-                selectedSlugs={selectedStarterMods}
-                onToggleSlug={(slug) => {
-                  setSelectedModpack(null);
-                  setSelectedStarterMods(prev =>
-                    prev.includes(slug) ? prev.filter(s => s !== slug) : [...prev, slug]
-                  );
-                }}
-                selectedModpack={selectedModpack}
-                onSelectModpack={(pack) => {
-                  setSelectedModpack(pack);
-                  if (pack) setSelectedStarterMods([]);
-                }}
-              />
+              <>
+                {engine !== 'vanilla' && engine !== 'bedrock' && (
+                  <div style={{
+                    background: 'var(--bg-input)',
+                    border: `1px solid ${!onlineMode ? 'var(--accent-border)' : 'var(--border)'}`,
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '9px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    flexWrap: 'wrap'
+                  }}>
+                    <div style={{ fontSize: '11px', color: 'var(--text-primary)' }}>
+                      {!onlineMode ? (
+                        <>
+                          <strong>Cracked mode enabled:</strong> Add a compatible{' '}
+                          <code>/register</code> &amp; <code>/login</code> auth {['paper', 'purpur', 'spigot'].includes(engine) ? 'plugin (e.g. AuthMe)' : `mod for ${engine.toUpperCase()} ${mcVersion}`}?
+                        </>
+                      ) : (
+                        <>
+                          <strong>Compatible Addons:</strong> Search Modrinth for {engine.toUpperCase()} {mcVersion} {['paper', 'purpur', 'spigot'].includes(engine) ? 'plugins' : 'mods'} &amp; modpacks below.
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="cli-btn cli-btn-muted"
+                      style={{ fontSize: '11px', padding: '5px 9px' }}
+                      onClick={() => setQuickAddonSearch({
+                        query: !onlineMode ? 'auth' : '',
+                        type: ['paper', 'purpur', 'spigot'].includes(engine) ? 'plugin' : 'mod',
+                        nonce: Date.now()
+                      })}
+                    >
+                      {!onlineMode ? 'Find Compatible Auth Addon' : 'Browse Compatible Addons'}
+                    </button>
+                  </div>
+                )}
+                <ModrinthBrowser
+                  engine={engine}
+                  mcVersion={mcVersion}
+                  selectedSlugs={selectedStarterMods}
+                  onToggleSlug={(slug) => {
+                    setSelectedModpack(null);
+                    setSelectedStarterMods(prev =>
+                      prev.includes(slug) ? prev.filter(s => s !== slug) : [...prev, slug]
+                    );
+                  }}
+                  selectedModpack={selectedModpack}
+                  onSelectModpack={(pack) => {
+                    setSelectedModpack(pack);
+                    if (pack) setSelectedStarterMods([]);
+                  }}
+                  quickSearch={quickAddonSearch}
+                />
+              </>
             )}
 
 

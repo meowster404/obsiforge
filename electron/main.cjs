@@ -1071,6 +1071,21 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
   return { success: true, account, message: `Authenticated with ${provider.toUpperCase()} account ${account}.` };
 });
 
+ipcMain.handle('system:select-pem-file', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select AWS EC2 SSH Private Key (.pem)',
+    properties: ['openFile'],
+    filters: [
+      { name: 'PEM Private Key', extensions: ['pem', 'key'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+  if (result.canceled || !result.filePaths?.[0]) {
+    return { success: false, cancelled: true };
+  }
+  return { success: true, filePath: result.filePaths[0] };
+});
+
 ipcMain.handle('system:detect-java', async (_event, requiredMajor) => {
   return scanJavaRuntimes(Number(requiredMajor) || undefined);
 });
@@ -1635,7 +1650,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.6b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.7b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -1806,6 +1821,215 @@ function notifyStatus(serverId, status) {
   mainWindow?.webContents.send('server:status-changed', { serverId, status });
 }
 
+async function startAwsSshServer(safeId, server, session, releaseStartLock) {
+  let savedCredentials = {};
+  try {
+    if (fs.existsSync(OCI_CREDENTIALS_FILE) && isSecureOsStorageAvailable(safeStorage).available) {
+      const encoded = fs.readFileSync(OCI_CREDENTIALS_FILE, 'utf8').trim();
+      if (encoded) savedCredentials = JSON.parse(safeStorage.decryptString(Buffer.from(encoded, 'base64')));
+    }
+  } catch (err) {
+    releaseStartLock();
+    return { success: false, message: `Could not read AWS credentials: ${err.message}` };
+  }
+
+  const hostIp = String(savedCredentials.instanceIp || '').trim();
+  const sshUser = String(savedCredentials.awsSshUser || 'ubuntu').trim() || 'ubuntu';
+  const pemSource = String(savedCredentials.awsSshKeyPath || '').trim();
+  if (!hostIp) {
+    releaseStartLock();
+    return { success: false, message: 'EC2 Public IP / DNS is missing. Enter it in Cloud & Network -> AWS EC2 Setup and click Save AWS Config.' };
+  }
+  if (!pemSource || !fs.existsSync(pemSource)) {
+    releaseStartLock();
+    return { success: false, message: 'SSH Private Key (.pem) is missing or not found. Select your .pem file in Cloud & Network -> AWS EC2 Setup and click Save AWS Config.' };
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(sshUser) || !/^[a-zA-Z0-9._:-]+$/.test(hostIp)) {
+    releaseStartLock();
+    return { success: false, message: 'Invalid EC2 host or SSH username format.' };
+  }
+
+  const lockedPemPath = path.join(DATA_DIR, 'aws-ssh.pem');
+  try {
+    fs.copyFileSync(pemSource, lockedPemPath);
+    if (process.platform === 'win32') {
+      const currentUser = os.userInfo().username;
+      spawnSync('icacls', [lockedPemPath, '/inheritance:r', '/grant:r', `${currentUser}:R`], { windowsHide: true });
+    } else {
+      fs.chmodSync(lockedPemPath, 0o600);
+    }
+  } catch (err) {
+    releaseStartLock();
+    return { success: false, message: `Failed preparing SSH key permissions: ${err.message}` };
+  }
+
+  const engine = String(server.engine || 'vanilla').toLowerCase();
+  const mcVer = String(server.mcVersion || '1.21.1').match(/(\d+\.\d+(?:\.\d+)?)/)?.[1] || '1.21.1';
+  const port = Number(server.port) || 25565;
+  const maxRam = Math.max(1, Math.min(Number(server.maxRam) || 4, Number(savedCredentials.allocatedRamGb) || 8));
+  const minRam = Math.max(1, Math.min(Number(server.minRam) || 2, maxRam));
+  const onlineMode = server.cracked ? 'false' : 'true';
+  const gamemode = String(server.gamemode || 'survival').toLowerCase();
+  const maxPlayers = Number(server.maxPlayers) || 20;
+
+  const remoteScript = `set -e
+SERVER_DIR="$HOME/obsiforge-servers/${safeId}"
+mkdir -p "$SERVER_DIR"
+cd "$SERVER_DIR"
+
+if ! command -v java >/dev/null 2>&1; then
+  echo "[AWS] Installing Java 21 runtime..."
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-21-jre-headless curl python3 >/dev/null
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y java-21-amazon-corretto-headless curl python3 >/dev/null
+  fi
+fi
+
+echo "eula=true" > eula.txt
+if [ ! -f server.properties ]; then
+  cat > server.properties << 'PROPS'
+server-port=${port}
+online-mode=${onlineMode}
+gamemode=${gamemode}
+max-players=${maxPlayers}
+motd=ObsiForge AWS Server
+PROPS
+fi
+
+if [ ! -f server.jar ] && [ ! -f run.sh ]; then
+  echo "[AWS] Installing ${engine} ${mcVer}..."
+  if [ "${engine}" = "paper" ]; then
+    BUILD=$(curl -fsSL "https://api.papermc.io/v2/projects/paper/versions/${mcVer}/builds" | python3 -c "import sys,json; b=json.load(sys.stdin)['builds']; print(b[-1]['build'])")
+    JAR_NAME="paper-${mcVer}-$BUILD.jar"
+    curl -fsSL -o server.jar "https://api.papermc.io/v2/projects/paper/versions/${mcVer}/builds/$BUILD/downloads/$JAR_NAME"
+  elif [ "${engine}" = "fabric" ]; then
+    LOADER=$(curl -fsSL "https://meta.fabricmc.net/v2/versions/loader/${mcVer}" | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['loader']['version'])")
+    INSTALLER=$(curl -fsSL "https://meta.fabricmc.net/v2/versions/installer" | python3 -c "import sys,json; print(json.load(sys.stdin)[0]['version'])")
+    curl -fsSL -o server.jar "https://meta.fabricmc.net/v2/versions/loader/${mcVer}/$LOADER/$INSTALLER/server/jar"
+  elif [ "${engine}" = "neoforge" ]; then
+    NF_VER=$(curl -fsSL "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge" | python3 -c "import sys,json; vs=[v for v in json.load(sys.stdin)['versions'] if v.startswith('${mcVer}'.replace('1.','',1)+'.')]; print(vs[-1])")
+    curl -fsSL -o neoforge-installer.jar "https://maven.neoforged.net/releases/net/neoforged/neoforge/$NF_VER/neoforge-$NF_VER-installer.jar"
+    java -jar neoforge-installer.jar --installServer
+    rm -f neoforge-installer.jar
+  else
+    JAR_URL=$(curl -fsSL "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json" | python3 -c "import sys,json,urllib.request; v=[x['url'] for x in json.load(sys.stdin)['versions'] if x['id']=='${mcVer}'][0]; print(json.loads(urllib.request.urlopen(v).read())['downloads']['server']['url'])")
+    curl -fsSL -o server.jar "$JAR_URL"
+  fi
+fi
+
+if [ -f run.sh ]; then
+  printf -- "-Xms${minRam}G\\n-Xmx${maxRam}G\\n" > user_jvm_args.txt
+  chmod +x run.sh
+  echo "[AWS] Starting ${engine} ${mcVer} on ${hostIp}:${port}..."
+  exec ./run.sh nogui
+else
+  echo "[AWS] Starting ${engine} ${mcVer} on ${hostIp}:${port}..."
+  exec java -Xms${minRam}G -Xmx${maxRam}G -jar server.jar nogui
+fi
+`;
+
+  const encodedScript = Buffer.from(remoteScript, 'utf8').toString('base64');
+  const remoteCmd = `bash -c "$(echo ${encodedScript} | base64 -d)"`;
+
+  const localServerDir = resolveSafePath(SERVERS_DIR, safeId);
+  const syncFolders = ['mods', 'plugins', 'config'].filter(folder => {
+    const full = path.join(localServerDir, folder);
+    try {
+      return fs.existsSync(full) && fs.readdirSync(full).length > 0;
+    } catch {
+      return false;
+    }
+  });
+  if (syncFolders.length > 0) {
+    sendLog(safeId, `[AWS] Syncing ${syncFolders.join(', ')} to ${sshUser}@${hostIp}...`);
+    spawnSync('ssh', [
+      '-i', lockedPemPath,
+      '-o', 'StrictHostKeyChecking=accept-new',
+      '-o', 'ConnectTimeout=15',
+      `${sshUser}@${hostIp}`,
+      `mkdir -p "$HOME/obsiforge-servers/${safeId}"`
+    ], { windowsHide: true, encoding: 'utf8' });
+    for (const folder of syncFolders) {
+      const localFolder = path.join(localServerDir, folder);
+      const scpRes = spawnSync('scp', [
+        '-i', lockedPemPath,
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', 'ConnectTimeout=15',
+        '-r',
+        localFolder,
+        `${sshUser}@${hostIp}:~/obsiforge-servers/${safeId}/`
+      ], { windowsHide: true, encoding: 'utf8' });
+      if (scpRes.status !== 0) {
+        sendLog(safeId, `[AWS WARN] Failed syncing ${folder}/: ${(scpRes.stderr || '').trim()}`);
+      } else {
+        sendLog(safeId, `[AWS] Synced ${folder}/ to EC2.`);
+      }
+    }
+  }
+
+  sendLog(safeId, `[AWS] Connecting via SSH to ${sshUser}@${hostIp}...`);
+  try {
+    const child = spawn('ssh', [
+      '-i', lockedPemPath,
+      '-o', 'StrictHostKeyChecking=accept-new',
+      '-o', 'ConnectTimeout=15',
+      '-o', 'ServerAliveInterval=30',
+      `${sshUser}@${hostIp}`,
+      remoteCmd
+    ], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+
+    session.process = child;
+    child.stdin?.on('error', () => {});
+
+    child.stdout.on('data', (data) => {
+      const lines = data.toString('utf-8').split(/\r?\n/).filter(Boolean);
+      lines.forEach(line => {
+        sendLog(safeId, line);
+        const cleanLine = line.replace(/\x1b\[[0-9;]*m/g, '');
+        if (/Done\s*\([^)]+\)!\s*For help,\s*type\s*"help"/i.test(cleanLine) || /For help,\s*type\s*"help"/i.test(cleanLine) || cleanLine.includes('Server started.')) {
+          session.status = 'running';
+          notifyStatus(safeId, 'running');
+        }
+      });
+    });
+
+    child.stderr.on('data', (data) => {
+      const lines = data.toString('utf-8').split(/\r?\n/).filter(Boolean);
+      lines.forEach(line => sendLog(safeId, `[AWS SSH] ${line}`));
+    });
+
+    child.on('close', (code) => {
+      sendLog(safeId, `[AWS] SSH session exited with code ${code}.`);
+      if (session.stopTimer) {
+        clearTimeout(session.stopTimer);
+        session.stopTimer = null;
+      }
+      session.status = 'stopped';
+      session.process = null;
+      if (activeSessions.get(safeId) === session) {
+        notifyStatus(safeId, 'stopped');
+      }
+    });
+
+    child.on('error', (err) => {
+      sendLog(safeId, `[AWS ERROR] Failed to start SSH client: ${err.message}`);
+      session.status = 'stopped';
+      session.process = null;
+      notifyStatus(safeId, 'stopped');
+    });
+
+    return { success: true, pid: child.pid };
+  } catch (err) {
+    releaseStartLock();
+    return { success: false, message: err.message };
+  }
+}
+
 async function startServerProcess(serverId, options = {}) {
   const safeId = sanitizeId(serverId);
   const cfg = loadServersConfig();
@@ -1852,6 +2076,10 @@ async function startServerProcess(serverId, options = {}) {
       notifyStatus(safeId, 'stopped');
     }
   };
+
+  if (server.hostService === 'aws') {
+    return await startAwsSshServer(safeId, server, session, releaseStartLock);
+  }
 
   const serverPort = Number(server.port) || 25565;
   const portCheck = await checkPortStatus(serverPort, safeId);
@@ -3385,7 +3613,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.6b',
+              details: payload.details || 'ObsiForge v2.1.7b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },
