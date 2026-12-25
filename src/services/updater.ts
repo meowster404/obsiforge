@@ -12,7 +12,7 @@ export interface UpdateInfo {
   errorMessage?: string;
 }
 
-export const APP_CURRENT_VERSION = '2.1.9b';
+export const APP_CURRENT_VERSION = '2.2.0b';
 
 export class GitHubUpdaterService {
   private repo: string;

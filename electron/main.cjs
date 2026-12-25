@@ -1650,7 +1650,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.9b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.2.0b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -1884,7 +1884,7 @@ async function startAwsSshServer(safeId, server, session, releaseStartLock) {
   const port = Number(server.port) || 25565;
   const maxRam = Math.max(1, Math.min(Number(server.maxRam) || 4, Number(savedCredentials.allocatedRamGb) || 8));
   const minRam = Math.max(1, Math.min(Number(server.minRam) || 2, maxRam));
-  const onlineMode = server.cracked ? 'false' : 'true';
+  const onlineMode = (server.onlineMode === false || server.cracked) ? 'false' : 'true';
   const gamemode = String(server.gamemode || 'survival').toLowerCase();
   const maxPlayers = Number(server.maxPlayers) || 20;
 
@@ -1912,6 +1912,10 @@ gamemode=${gamemode}
 max-players=${maxPlayers}
 motd=ObsiForge AWS Server
 PROPS
+else
+  sed -i "s/^online-mode=.*/online-mode=${onlineMode}/" server.properties || true
+  grep -q "^online-mode=" server.properties || echo "online-mode=${onlineMode}" >> server.properties
+  sed -i "s/^server-port=.*/server-port=${port}/" server.properties || true
 fi
 
 if [ ! -f server.jar ] && [ ! -f run.sh ]; then
@@ -3629,7 +3633,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.9b',
+              details: payload.details || 'ObsiForge v2.2.0b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },
