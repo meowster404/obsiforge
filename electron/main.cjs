@@ -1650,7 +1650,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.8b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.9b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -1851,17 +1851,21 @@ async function startAwsSshServer(safeId, server, session, releaseStartLock) {
 
   const lockedPemPath = path.join(DATA_DIR, 'aws-ssh.pem');
   try {
+    const currentUser = os.userInfo().username;
     if (fs.existsSync(lockedPemPath)) {
-      try { fs.chmodSync(lockedPemPath, 0o666); } catch {}
+      if (process.platform === 'win32') {
+        spawnSync('icacls', [lockedPemPath, '/grant', `${currentUser}:F`], { windowsHide: true, encoding: 'utf8' });
+      } else {
+        try { fs.chmodSync(lockedPemPath, 0o666); } catch {}
+      }
       fs.unlinkSync(lockedPemPath);
     }
     fs.copyFileSync(pemSource, lockedPemPath);
     if (process.platform === 'win32') {
-      const currentUser = os.userInfo().username;
       const icaclsRes = spawnSync('icacls', [
         lockedPemPath,
         '/inheritance:r',
-        '/grant:r', `${currentUser}:(R)`,
+        '/grant:r', `${currentUser}:(F)`,
         '/remove:g', '*S-1-5-11', '*S-1-5-32-545', '*S-1-1-0'
       ], { windowsHide: true, encoding: 'utf8' });
       if (icaclsRes.status !== 0) {
@@ -3625,7 +3629,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.8b',
+              details: payload.details || 'ObsiForge v2.1.9b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },
