@@ -32,6 +32,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+input,
+textarea,
+select {
+  user-select: text;
+}
+
 code,
 pre,
 .font-mono,

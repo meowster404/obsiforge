@@ -135,14 +135,17 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     }
   }, []);
 
+  const onConfigUpdatedRef = React.useRef(onConfigUpdated);
+  onConfigUpdatedRef.current = onConfigUpdated;
+
   useEffect(() => {
     neonAuth.loadOciConfig().then(loaded => {
       if (loaded) {
-        setOciConfig(loaded);
-        if (onConfigUpdated) onConfigUpdated(loaded);
+        setOciConfig(prev => ({ ...prev, ...loaded }));
+        if (onConfigUpdatedRef.current) onConfigUpdatedRef.current(loaded);
       }
     });
-  }, [onConfigUpdated]);
+  }, []);
 
   const updateServerFields = async (patch: Partial<ServerConfig>) => {
     if (!server) return;
@@ -236,7 +239,7 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     ? getRequiredJavaMajor(server.mcVersion)
     : 21;
   const generatedIptablesCommand = `sudo iptables -I INPUT 1 -p tcp --dport ${currentPort} -j ACCEPT && sudo iptables -I INPUT 1 -p udp --dport ${currentPort} -j ACCEPT && sudo netfilter-persistent save`;
-  const awsSgCommand = `aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol tcp --port ${currentPort} --cidr 0.0.0.0/0 && aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol udp --port ${currentPort} --cidr 0.0.0.0/0`;
+  const awsSgCommand = `aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol tcp --port ${currentPort} --cidr 0.0.0.0/0; aws ec2 authorize-security-group-ingress --group-id <SG_ID> --protocol udp --port ${currentPort} --cidr 0.0.0.0/0`;
   const gcpFirewallCommand = `gcloud compute firewall-rules create obsiforge-mc-${currentPort} --project=${ociConfig.gcpProjectId || 'YOUR_PROJECT_ID'} --allow=tcp:${currentPort},udp:${currentPort} --direction=INGRESS --source-ranges=0.0.0.0/0`;
   const azureNsgCommand = `az network nsg rule create --resource-group ${ociConfig.azureResourceGroup || 'obsiforge-rg'} --nsg-name <NSG_NAME> --name AllowMinecraft${currentPort} --priority 1000 --protocol '*' --destination-port-ranges ${currentPort} --access Allow`;
 
