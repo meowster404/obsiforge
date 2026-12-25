@@ -59,7 +59,8 @@ export function initializeMockAPIIfNeeded() {
         reason: '',
         suggestedPort: port || 25565
       }),
-      getTailscaleStatus: async () => ({ installed: true, connected: true, ip: '100.64.0.10', platform: 'win32', installCommand: 'winget install --id Tailscale.Tailscale -e', message: 'Mock Tailscale is installed and connected.' }),
+      getTailscaleStatus: async () => ({ installed: true, connected: true, ip: '100.64.0.10', dnsName: 'obsiforge-host.tailnet.ts.net', tailnetName: 'mock-tailnet', peers: [{ hostName: 'friend-pc', ip: '100.64.0.21', online: true, os: 'windows' }], platform: 'win32', installCommand: 'winget install --id Tailscale.Tailscale -e', message: 'Mock Tailscale is installed and connected.' }),
+      connectTailscale: async () => ({ success: true, authUrl: null, message: 'Mock Tailscale connected!' }),
       getStorageLocation: async () => ({ dataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data', defaultDataDir: 'C:\\Users\\TerminalUser\\AppData\\Roaming\\obsiforge-data' }),
       chooseStorageLocation: async () => ({ success: true, dataDir: 'D:\\ObsiForgeData', migratedServers: mockServers.length, message: 'Mock storage migration completed.' }),
       checkCloudCredentials: async (provider) => ({ success: true, account: 'mock-account', message: `Mock ${provider.toUpperCase()} credentials are configured.` }),

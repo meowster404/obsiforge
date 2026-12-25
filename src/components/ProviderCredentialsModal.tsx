@@ -19,6 +19,28 @@ const PROVIDER_TITLES: Record<string, string> = {
   aternos: 'Aternos Auto-Wake Defaults'
 };
 
+const AWS_REGIONS = [
+  { id: 'us-east-1', label: 'us-east-1 (N. Virginia)' },
+  { id: 'us-east-2', label: 'us-east-2 (Ohio)' },
+  { id: 'us-west-2', label: 'us-west-2 (Oregon)' },
+  { id: 'ap-south-1', label: 'ap-south-1 (Mumbai)' },
+  { id: 'ap-southeast-1', label: 'ap-southeast-1 (Singapore)' },
+  { id: 'ap-northeast-1', label: 'ap-northeast-1 (Tokyo)' },
+  { id: 'eu-west-1', label: 'eu-west-1 (Ireland)' },
+  { id: 'eu-central-1', label: 'eu-central-1 (Frankfurt)' }
+];
+
+const AWS_INSTANCE_TYPES = [
+  { id: 't3.medium', label: 't3.medium (2 vCPU, 4 GB RAM)' },
+  { id: 't3.large', label: 't3.large (2 vCPU, 8 GB RAM)' },
+  { id: 'm7i-flex.large', label: 'm7i-flex.large (2 vCPU, 8 GB RAM)' },
+  { id: 'm6i.large', label: 'm6i.large (2 vCPU, 8 GB RAM)' },
+  { id: 'm7i.large', label: 'm7i.large (2 vCPU, 8 GB RAM)' },
+  { id: 'c6g.xlarge', label: 'c6g.xlarge Graviton (4 vCPU, 8 GB RAM)' },
+  { id: 'c7i.large', label: 'c7i.large (2 vCPU, 4 GB RAM)' },
+  { id: 'r6i.large', label: 'r6i.large (2 vCPU, 16 GB RAM)' }
+];
+
 export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> = ({
   isOpen,
   providerId,
@@ -56,13 +78,27 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
   });
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [customAwsRegion, setCustomAwsRegion] = useState(false);
+  const [customAwsInstance, setCustomAwsInstance] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     neonAuth.loadOciConfig().then(loaded => {
-      if (loaded) setConfig(prev => ({ ...prev, ...loaded }));
+      if (loaded) {
+        const nextRegion = providerId === 'aws' && (!loaded.region || loaded.region === 'us-ashburn-1')
+          ? 'us-east-1'
+          : loaded.region;
+        const nextInstance = loaded.awsInstanceType || 't3.large';
+        setConfig(prev => ({ ...prev, ...loaded, region: nextRegion, awsInstanceType: nextInstance }));
+        setCustomAwsRegion(Boolean(nextRegion && !AWS_REGIONS.some(r => r.id === nextRegion)));
+        setCustomAwsInstance(Boolean(nextInstance && !AWS_INSTANCE_TYPES.some(t => t.id === nextInstance)));
+      } else if (providerId === 'aws') {
+        setConfig(prev => ({ ...prev, region: 'us-east-1', awsInstanceType: prev.awsInstanceType || 't3.large' }));
+        setCustomAwsRegion(false);
+        setCustomAwsInstance(false);
+      }
     });
-  }, [isOpen]);
+  }, [isOpen, providerId]);
 
   if (!isOpen) return null;
 
@@ -145,21 +181,75 @@ export const ProviderCredentialsModal: React.FC<ProviderCredentialsModalProps> =
             <>
               <div>
                 <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Access Key ID (Optional)</label>
-                <input type="text" className="cli-input" placeholder="AKIA..." value={config.awsAccessKeyId || ''} onChange={(e) => setConfig({ ...config, awsAccessKeyId: e.target.value })} />
+                <input type="text" className="cli-input" placeholder="AKIA... (leave blank to use AWS CLI profile)" value={config.awsAccessKeyId || ''} onChange={(e) => setConfig({ ...config, awsAccessKeyId: e.target.value })} />
               </div>
               <div>
-                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Secret Access Key</label>
-                <input type="password" className="cli-input" placeholder="Secret access key" value={config.awsSecretAccessKey || ''} onChange={(e) => setConfig({ ...config, awsSecretAccessKey: e.target.value })} />
+                <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>AWS Secret Access Key (Optional)</label>
+                <input type="password" className="cli-input" placeholder="Secret access key (leave blank to use AWS CLI profile)" value={config.awsSecretAccessKey || ''} onChange={(e) => setConfig({ ...config, awsSecretAccessKey: e.target.value })} />
               </div>
-              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Credentials are encrypted locally. AWS CLI must also be installed for authentication validation and AWS operations.</p>
+              <p className="text-muted" style={{ fontSize: '10.5px', margin: 0 }}>Leave both key fields blank if you already signed in via <code>aws configure</code>. AWS CLI must be installed for authentication validation and AWS operations.</p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
                   <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default AWS Region</label>
-                  <input type="text" className="cli-input" placeholder="us-east-1" value={config.region} onChange={(e) => setConfig({ ...config, region: e.target.value })} />
+                  <select
+                    className="cli-select"
+                    style={{ width: '100%' }}
+                    value={customAwsRegion ? '__custom__' : (AWS_REGIONS.some(r => r.id === config.region) ? config.region : 'us-east-1')}
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setCustomAwsRegion(true);
+                      } else {
+                        setCustomAwsRegion(false);
+                        setConfig({ ...config, region: e.target.value });
+                      }
+                    }}
+                  >
+                    {AWS_REGIONS.map(r => (
+                      <option key={r.id} value={r.id}>{r.label}</option>
+                    ))}
+                    <option value="__custom__">Custom region...</option>
+                  </select>
+                  {customAwsRegion && (
+                    <input
+                      type="text"
+                      className="cli-input"
+                      style={{ marginTop: '6px' }}
+                      placeholder="e.g. me-south-1"
+                      value={config.region}
+                      onChange={(e) => setConfig({ ...config, region: e.target.value })}
+                    />
+                  )}
                 </div>
                 <div>
                   <label style={{ fontSize: '11.5px', color: 'var(--muted-text)', display: 'block', marginBottom: '4px' }}>Default Instance Type</label>
-                  <input type="text" className="cli-input" placeholder="t3.large" value={config.awsInstanceType || 't3.large'} onChange={(e) => setConfig({ ...config, awsInstanceType: e.target.value })} />
+                  <select
+                    className="cli-select"
+                    style={{ width: '100%' }}
+                    value={customAwsInstance ? '__custom__' : (AWS_INSTANCE_TYPES.some(t => t.id === config.awsInstanceType) ? config.awsInstanceType : 't3.large')}
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setCustomAwsInstance(true);
+                      } else {
+                        setCustomAwsInstance(false);
+                        setConfig({ ...config, awsInstanceType: e.target.value });
+                      }
+                    }}
+                  >
+                    {AWS_INSTANCE_TYPES.map(t => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                    <option value="__custom__">Custom instance type...</option>
+                  </select>
+                  {customAwsInstance && (
+                    <input
+                      type="text"
+                      className="cli-input"
+                      style={{ marginTop: '6px' }}
+                      placeholder="e.g. m7i-flex.xlarge"
+                      value={config.awsInstanceType || ''}
+                      onChange={(e) => setConfig({ ...config, awsInstanceType: e.target.value })}
+                    />
+                  )}
                 </div>
               </div>
             </>

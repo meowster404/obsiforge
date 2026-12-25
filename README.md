@@ -2,7 +2,7 @@
 
 # ObsiForge — Minecraft Server Manager & Multi-Cloud Launcher
 
-![ObsiForge Version](https://img.shields.io/badge/version-2.1.4b--beta-6366f1?style=for-the-badge&logo=electron)
+![ObsiForge Version](https://img.shields.io/badge/version-2.1.5b--beta-6366f1?style=for-the-badge&logo=electron)
 ![Build](https://img.shields.io/badge/build-passing-10b981?style=for-the-badge)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20(Intel%20%2B%20Silicon)-f59e0b?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-MIT-6366f1?style=for-the-badge)
@@ -26,7 +26,7 @@
 
 ## Current Version
 
-- **Current Build**: `2.1.4b` (Public Beta)
+- **Current Build**: `2.1.5b` (Public Beta)
 - **Supported Platforms**: Windows (`x64`, `arm64`) & macOS (`Intel x64`, `Apple Silicon arm64`)
 
 ---

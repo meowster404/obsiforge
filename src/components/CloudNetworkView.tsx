@@ -37,7 +37,8 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
     (server?.hostService === 'tailscale' ? 'local' : server?.hostService as HostTab) || 'local'
   );
   const [selectedNetworkAccess, setSelectedNetworkAccess] = useState<'none' | 'tailscale' | 'playit'>(server?.networkAccess || (server?.hostService === 'tailscale' ? 'tailscale' : 'none'));
-  const [tailscaleStatus, setTailscaleStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string } | null>(null);
+  const [tailscaleStatus, setTailscaleStatus] = useState<{ installed: boolean; connected: boolean; ip: string | null; dnsName?: string | null; tailnetName?: string | null; peers?: Array<{ hostName: string; ip: string | null; online: boolean; os?: string }>; platform: string; installCommand: string; message: string } | null>(null);
+  const [connectingTailscale, setConnectingTailscale] = useState(false);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
 
   // Guided environment migration state
@@ -100,11 +101,20 @@ export const CloudNetworkView: React.FC<CloudNetworkViewProps> = ({ server, onCo
   }, [server?.id, server?.hostService, server?.networkAccess]);
 
   useEffect(() => {
-    window.mcServerAPI?.getTailscaleStatus?.().then(setTailscaleStatus).catch(() => setTailscaleStatus(null));
+    window.mcServerAPI?.getTailscaleStatus?.().then((st) => {
+      setTailscaleStatus(st);
+      if (st?.connected) {
+        setOciConfig(prev => ({
+          ...prev,
+          tailscaleIp: prev.tailscaleIp || st.ip || '',
+          tailscaleHostname: prev.tailscaleHostname || st.dnsName || ''
+        }));
+      }
+    }).catch(() => setTailscaleStatus(null));
     if (window.mcServerAPI) {
       window.mcServerAPI.getAternosWakeStatus?.().then((st) => {
         if (st?.running) setAternosRunning(true);
-      }).catch(() => {});
+      }).catch(() => { });
 
       const unsubAternos = window.mcServerAPI.onAternosWakeLog?.((log) => {
         setAternosLogs(prev => [...prev.slice(-40), log]);
@@ -370,10 +380,10 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
             <span className="status-badge status-online">
               Current: {
                 currentServerHost === 'oci' ? 'Oracle OCI' :
-                currentServerHost === 'aws' ? 'AWS EC2' :
-                currentServerHost === 'gcp' ? 'Google GCP' :
-                currentServerHost === 'azure' ? 'Azure VM' :
-                currentServerHost === 'aternos' ? 'Aternos' : 'Local Host'
+                  currentServerHost === 'aws' ? 'AWS EC2' :
+                    currentServerHost === 'gcp' ? 'Google GCP' :
+                      currentServerHost === 'azure' ? 'Azure VM' :
+                        currentServerHost === 'aternos' ? 'Aternos' : 'Local Host'
               }
             </span>
           )}
@@ -685,15 +695,123 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
               Connect friends over your encrypted WireGuard Tailnet without opening public router ports.
             </p>
             <div style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)' }}>
-              <div style={{ fontSize: '12px', fontWeight: 600 }}>{tailscaleStatus?.message || 'Checking whether Tailscale is installed…'}</div>
-              {tailscaleStatus?.ip && <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px' }}>Tailnet IP: {tailscaleStatus.ip}</div>}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: tailscaleStatus?.connected ? 'var(--primary)' : 'var(--text-primary)' }}>
+                    {tailscaleStatus?.message || 'Checking whether Tailscale is installed…'}
+                  </div>
+                  {tailscaleStatus?.ip && (
+                    <div className="text-muted" style={{ fontSize: '11px', marginTop: '4px' }}>
+                      Tailnet IP: <strong>{tailscaleStatus.ip}</strong>
+                      {tailscaleStatus.dnsName ? ` · MagicDNS: ${tailscaleStatus.dnsName}` : ''}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  {tailscaleStatus?.installed && !tailscaleStatus?.connected && (
+                    <button
+                      type="button"
+                      className="cli-btn"
+                      disabled={connectingTailscale}
+                      onClick={async () => {
+                        setConnectingTailscale(true);
+                        try {
+                          const res = await window.mcServerAPI.connectTailscale(ociConfig.tailscaleAuthKey || undefined);
+                          if (res.status) {
+                            setTailscaleStatus(res.status);
+                            if (res.status.connected) {
+                              setOciConfig(prev => ({
+                                ...prev,
+                                tailscaleIp: prev.tailscaleIp || res.status?.ip || '',
+                                tailscaleHostname: prev.tailscaleHostname || res.status?.dnsName || ''
+                              }));
+                            }
+                          }
+                          setStatusMsg({ type: res.success ? 'success' : 'error', text: res.message });
+                        } finally {
+                          setConnectingTailscale(false);
+                        }
+                      }}
+                    >
+                      {connectingTailscale ? 'Connecting…' : 'Connect Tailscale'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cli-btn cli-btn-muted"
+                    onClick={() => window.mcServerAPI.getTailscaleStatus().then((st) => {
+                      setTailscaleStatus(st);
+                      if (st?.connected) {
+                        setOciConfig(prev => ({
+                          ...prev,
+                          tailscaleIp: prev.tailscaleIp || st.ip || '',
+                          tailscaleHostname: prev.tailscaleHostname || st.dnsName || ''
+                        }));
+                      }
+                    })}
+                  >
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
               {tailscaleStatus && !tailscaleStatus.installed && <div style={{ marginTop: '8px' }}>
                 <div className="text-muted" style={{ fontSize: '11px', marginBottom: '5px' }}>Install command for {tailscaleStatus.platform === 'darwin' ? 'macOS' : tailscaleStatus.platform === 'win32' ? 'Windows' : 'Linux'}:</div>
                 <code style={{ display: 'block', padding: '8px', overflowWrap: 'anywhere' }}>{tailscaleStatus.installCommand}</code>
-                {tailscaleStatus.platform === 'darwin' && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>After installation, open the Tailscale app and sign in. The Linux shell installer is not used on macOS. If Homebrew is unavailable, install the macOS app from tailscale.com/download/mac.</div>}
+                {tailscaleStatus.platform === 'darwin' && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>After installation, open the Tailscale app and click Connect Tailscale above.</div>}
               </div>}
-              {tailscaleStatus?.installed && !tailscaleStatus.connected && <div className="text-muted" style={{ fontSize: '11px', marginTop: '5px' }}>Run <code>tailscale up</code> (or sign in through the macOS app), then refresh the status.</div>}
-              <button type="button" className="cli-btn cli-btn-muted" style={{ marginTop: '8px' }} onClick={() => window.mcServerAPI.getTailscaleStatus().then(setTailscaleStatus)}>Refresh status</button>
+
+              {tailscaleStatus?.installed && !tailscaleStatus.connected && (
+                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div className="text-muted" style={{ fontSize: '11px' }}>
+                    Click <strong>Connect Tailscale</strong> to sign in directly, or paste an optional Tailscale Auth Key below for instant headless join:
+                  </div>
+                  <input
+                    type="password"
+                    className="cli-input"
+                    placeholder="Optional Auth Key (tskey-auth-...)"
+                    value={ociConfig.tailscaleAuthKey || ''}
+                    onChange={(e) => setOciConfig({ ...ociConfig, tailscaleAuthKey: e.target.value.trim() })}
+                  />
+                </div>
+              )}
+
+              {tailscaleStatus?.connected && tailscaleStatus.peers && tailscaleStatus.peers.length > 0 && (
+                <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                  <div className="text-muted" style={{ fontSize: '11px', marginBottom: '4px' }}>
+                    Connected Tailnet Devices ({tailscaleStatus.peers.filter(p => p.online).length} online / {tailscaleStatus.peers.length} total):
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {tailscaleStatus.peers.slice(0, 8).map((peer, idx) => (
+                      <span
+                        key={`${peer.hostName}-${idx}`}
+                        style={{
+                          fontSize: '11px',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: '1px solid var(--border)',
+                          background: peer.online ? 'var(--primary-soft)' : 'transparent',
+                          color: peer.online ? 'var(--primary)' : 'var(--text-muted)'
+                        }}
+                      >
+                        {peer.online ? '● ' : '○ '}{peer.hostName}{peer.ip ? ` (${peer.ip})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+              <strong>How friends join:</strong> Devices signed into the <strong>same Tailscale account / Auth Key</strong> connect automatically with no admin panel needed. If your friends use their <strong>own separate Tailscale accounts</strong>, Tailscale requires sharing this machine once in{' '}
+              <a
+                href="https://login.tailscale.com/admin/machines"
+                onClick={(e) => { e.preventDefault(); window.mcServerAPI.openExternalUrl?.('https://login.tailscale.com/admin/machines'); }}
+                style={{ color: 'var(--accent)', textDecoration: 'underline' }}
+              >
+                Tailscale Machines
+              </a>
+              {' '}— or switch to <strong>Playit.gg</strong> above if you want friends to join without Tailscale or invites.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <input type="text" className="cli-input" placeholder="Tailscale IP (100.x.y.z)" value={ociConfig.tailscaleIp || ''} onChange={(e) => setOciConfig({ ...ociConfig, tailscaleIp: e.target.value.trim() })} />
@@ -856,8 +974,12 @@ sudo systemctl daemon-reload && sudo systemctl enable obsiforge-minecraft
                 <select className="cli-select" style={{ width: '100%' }} value={ociConfig.awsInstanceType || 't3.large'} onChange={(e) => setOciConfig({ ...ociConfig, awsInstanceType: e.target.value })}>
                   <option value="t3.medium">t3.medium (4 GB RAM)</option>
                   <option value="t3.large">t3.large (8 GB RAM)</option>
+                  <option value="m7i-flex.large">m7i-flex.large (8 GB RAM)</option>
                   <option value="m6i.large">m6i.large (8 GB RAM)</option>
+                  <option value="m7i.large">m7i.large (8 GB RAM)</option>
                   <option value="c6g.xlarge">c6g.xlarge Graviton (8 GB RAM)</option>
+                  <option value="c7i.large">c7i.large (4 GB RAM)</option>
+                  <option value="r6i.large">r6i.large (16 GB RAM)</option>
                 </select>
               </div>
               <div>

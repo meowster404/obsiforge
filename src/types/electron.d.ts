@@ -111,7 +111,8 @@ export interface WorldInfo {
 export interface McServerAPI {
   getSystemInfo: () => Promise<SystemInfo>;
   checkPort: (port: number, excludeServerId?: string) => Promise<{ available: boolean; inUseByProcess: boolean; conflictServerName: string | null; reason: string; suggestedPort: number }>;
-  getTailscaleStatus: () => Promise<{ installed: boolean; connected: boolean; ip: string | null; platform: string; installCommand: string; message: string }>;
+  getTailscaleStatus: () => Promise<{ installed: boolean; connected: boolean; ip: string | null; dnsName?: string | null; tailnetName?: string | null; peers?: Array<{ hostName: string; ip: string | null; online: boolean; os?: string }>; platform: string; installCommand: string; message: string }>;
+  connectTailscale: (authKey?: string) => Promise<{ success: boolean; authUrl?: string | null; status?: { installed: boolean; connected: boolean; ip: string | null; dnsName?: string | null; tailnetName?: string | null; peers?: Array<{ hostName: string; ip: string | null; online: boolean; os?: string }>; platform: string; installCommand: string; message: string }; message: string }>;
   getStorageLocation: () => Promise<{ dataDir: string; defaultDataDir: string }>;
   chooseStorageLocation: () => Promise<{ success: boolean; cancelled?: boolean; dataDir?: string; migratedServers?: number; message?: string }>;
   checkCloudCredentials: (provider: 'aws' | 'gcp' | 'azure') => Promise<{ success: boolean; account?: string; message: string }>;

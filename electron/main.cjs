@@ -861,28 +861,135 @@ ipcMain.handle('system:get-info', async () => {
   };
 });
 
-ipcMain.handle('system:get-tailscale-status', async () => {
-  const platform = process.platform;
+function getTailscaleInstallCommand(platform = process.platform) {
+  return platform === 'win32'
+    ? 'winget install --id Tailscale.Tailscale -e'
+    : platform === 'darwin'
+      ? 'brew install --cask tailscale'
+      : 'curl -fsSL https://tailscale.com/install.sh | sh';
+}
+
+function findTailscaleExecutable(platform = process.platform) {
   const candidates = platform === 'darwin'
     ? ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale', path.join(os.homedir(), 'Applications', 'Tailscale.app', 'Contents', 'MacOS', 'Tailscale')]
     : platform === 'win32'
       ? ['tailscale.exe', 'tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
       : ['tailscale', '/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'];
-  let executable = null;
   for (const candidate of candidates) {
     const probe = spawnSync(candidate, ['version'], { encoding: 'utf8', timeout: 4000, windowsHide: true, shell: platform === 'win32' });
-    if (!probe.error && probe.status === 0) { executable = candidate; break; }
+    if (!probe.error && probe.status === 0) return candidate;
   }
-  const installCommand = platform === 'win32' ? 'winget install --id Tailscale.Tailscale -e'
-    : platform === 'darwin' ? 'brew install --cask tailscale'
-    : 'curl -fsSL https://tailscale.com/install.sh | sh';
-  if (!executable) return { installed: false, connected: false, ip: null, platform, installCommand, message: 'Tailscale is not installed or its CLI is unavailable.' };
+  return null;
+}
+
+function readTailscaleStatus() {
+  const platform = process.platform;
+  const installCommand = getTailscaleInstallCommand(platform);
+  const executable = findTailscaleExecutable(platform);
+  if (!executable) {
+    return {
+      installed: false,
+      connected: false,
+      ip: null,
+      dnsName: null,
+      tailnetName: null,
+      peers: [],
+      platform,
+      installCommand,
+      message: 'Tailscale is not installed or its CLI is unavailable.'
+    };
+  }
   const status = spawnSync(executable, ['status', '--json'], { encoding: 'utf8', timeout: 6000, windowsHide: true });
   let payload = {};
   try { payload = JSON.parse(status.stdout || '{}'); } catch {}
   const ip = Array.isArray(payload.Self?.TailscaleIPs) ? payload.Self.TailscaleIPs.find(v => String(v).includes('.')) : null;
+  const dnsName = payload.Self?.DNSName ? String(payload.Self.DNSName).replace(/\.$/, '') : null;
+  const tailnetName = payload.CurrentTailnet?.Name ? String(payload.CurrentTailnet.Name) : null;
+  const peers = payload.Peer && typeof payload.Peer === 'object'
+    ? Object.values(payload.Peer).map((peer) => ({
+        hostName: String(peer?.HostName || peer?.DNSName || 'Device').replace(/\.$/, ''),
+        ip: Array.isArray(peer?.TailscaleIPs) ? (peer.TailscaleIPs.find(v => String(v).includes('.')) || null) : null,
+        online: Boolean(peer?.Online),
+        os: peer?.OS ? String(peer.OS) : undefined
+      }))
+    : [];
   const connected = status.status === 0 && payload.BackendState === 'Running';
-  return { installed: true, connected, ip: ip || null, platform, installCommand, message: connected ? 'Tailscale is installed and connected.' : 'Tailscale is installed but not connected. Sign in or bring this device online.' };
+  return {
+    installed: true,
+    connected,
+    ip: ip || null,
+    dnsName,
+    tailnetName,
+    peers,
+    platform,
+    installCommand,
+    message: connected
+      ? `Tailscale is connected${tailnetName ? ` (${tailnetName})` : ''}.`
+      : 'Tailscale is installed but not connected. Click Connect Tailscale to sign in.'
+  };
+}
+
+ipcMain.handle('system:get-tailscale-status', async () => {
+  return readTailscaleStatus();
+});
+
+ipcMain.handle('system:connect-tailscale', async (_event, authKey) => {
+  const platform = process.platform;
+  const executable = findTailscaleExecutable(platform);
+  if (!executable) {
+    return {
+      success: false,
+      authUrl: null,
+      status: readTailscaleStatus(),
+      message: 'Tailscale is not installed yet. Install Tailscale first, then click Connect.'
+    };
+  }
+  const cleanKey = typeof authKey === 'string' ? authKey.trim() : '';
+  const args = cleanKey ? ['up', `--auth-key=${cleanKey}`] : ['up'];
+
+  return await new Promise((resolve) => {
+    let output = '';
+    let authUrl = null;
+    let settled = false;
+    const child = spawn(executable, args, { windowsHide: true, shell: platform === 'win32' });
+
+    const finish = (success, message) => {
+      if (settled) return;
+      settled = true;
+      resolve({ success, authUrl, status: readTailscaleStatus(), message });
+    };
+
+    const handleChunk = (chunk) => {
+      output += chunk.toString();
+      const match = output.match(/https:\/\/login\.tailscale\.com\/[^\s\r\n]+/i);
+      if (match && !authUrl) {
+        authUrl = match[0];
+        shell.openExternal(authUrl).catch(() => {});
+      }
+    };
+
+    child.stdout?.on('data', handleChunk);
+    child.stderr?.on('data', handleChunk);
+    child.on('error', (err) => finish(false, `Failed to start Tailscale login: ${err.message}`));
+    child.on('close', (code) => {
+      const latest = readTailscaleStatus();
+      if (latest.connected || code === 0) {
+        finish(true, latest.connected ? 'Tailscale connected! Your Tailnet IP is ready.' : 'Tailscale login started. Complete sign-in in your browser, then click Refresh.');
+      } else {
+        const cleanMsg = output.trim().split(/\r?\n/).slice(-2).join(' ') || `Tailscale exited with code ${code}.`;
+        finish(false, authUrl ? 'Opened Tailscale sign-in in your browser. Complete login, then click Refresh.' : cleanMsg);
+      }
+    });
+
+    setTimeout(() => {
+      const latest = readTailscaleStatus();
+      if (latest.connected) {
+        finish(true, 'Tailscale connected!');
+      } else if (authUrl) {
+        finish(true, 'Opened Tailscale sign-in in your browser. Complete login, then click Refresh.');
+      }
+    }, 5000);
+  });
 });
 
 ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
@@ -904,9 +1011,19 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
   }
   const env = { ...process.env };
   if (provider === 'aws') {
-    if (savedCredentials.awsAccessKeyId) env.AWS_ACCESS_KEY_ID = savedCredentials.awsAccessKeyId;
-    if (savedCredentials.awsSecretAccessKey) env.AWS_SECRET_ACCESS_KEY = savedCredentials.awsSecretAccessKey;
-    if (savedCredentials.region) env.AWS_DEFAULT_REGION = savedCredentials.region;
+    const accessKey = typeof savedCredentials.awsAccessKeyId === 'string' ? savedCredentials.awsAccessKeyId.trim() : '';
+    const secretKey = typeof savedCredentials.awsSecretAccessKey === 'string' ? savedCredentials.awsSecretAccessKey.trim() : '';
+    const awsRegion = typeof savedCredentials.region === 'string' ? savedCredentials.region.trim() : '';
+    if ((accessKey && !secretKey) || (!accessKey && secretKey)) {
+      return { success: false, message: 'Enter both AWS Access Key ID and AWS Secret Access Key, or leave both blank to use your AWS CLI profile.' };
+    }
+    if (accessKey && secretKey) {
+      env.AWS_ACCESS_KEY_ID = accessKey;
+      env.AWS_SECRET_ACCESS_KEY = secretKey;
+    }
+    if (awsRegion && awsRegion !== 'us-ashburn-1') {
+      env.AWS_DEFAULT_REGION = awsRegion;
+    }
   }
   if (provider === 'gcp') {
     if (!savedCredentials.gcpProjectId) return { success: false, message: 'Enter and save your GCP Project ID before continuing.' };
@@ -915,16 +1032,33 @@ ipcMain.handle('system:check-cloud-credentials', async (_event, provider) => {
   if (provider === 'azure' && !savedCredentials.azureResourceGroup) {
     return { success: false, message: 'Enter and save an Azure Resource Group before continuing.' };
   }
-  const result = spawnSync(check.command, check.args, {
+  let result = spawnSync(check.command, check.args, {
     encoding: 'utf8', timeout: 12000, windowsHide: true,
     shell: process.platform === 'win32', env
   });
+  if (provider === 'aws' && process.platform === 'win32') {
+    const winAwsExe = 'C:\\Program Files\\Amazon\\AWSCLIV2\\aws.exe';
+    const stderrText = String(result.stderr || '');
+    const missingFromPath = Boolean(result.error) || (result.status !== 0 && /not recognized|ENOENT/i.test(stderrText));
+    if (missingFromPath && fs.existsSync(winAwsExe)) {
+      result = spawnSync(winAwsExe, check.args, {
+        encoding: 'utf8', timeout: 12000, windowsHide: true,
+        shell: false, env
+      });
+    }
+  }
   if (result.error) {
     return { success: false, message: `${check.label} is not installed or could not be started. Install it and sign in before creating a cloud server.` };
   }
   const account = String(result.stdout || '').trim();
   if (result.status !== 0 || !account) {
-    return { success: false, message: `No active ${provider.toUpperCase()} account found. Sign in with the provider CLI and retry.` };
+    const detail = String(result.stderr || '').trim().split(/\r?\n/).filter(Boolean)[0];
+    return {
+      success: false,
+      message: detail
+        ? `${check.label} check failed: ${detail}`
+        : `No active ${provider.toUpperCase()} account found. Sign in with the provider CLI and retry.`
+    };
   }
   return { success: true, account, message: `Authenticated with ${provider.toUpperCase()} account ${account}.` };
 });
@@ -1493,7 +1627,7 @@ async function downloadEngineJar(serverDir, jarName, engine, mcVersion, javaPath
       downloadUrl = `https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-${bdsVer}.zip`;
       const bdsZipPath = path.join(serverDir, 'bedrock-server.zip');
       mainWindow?.webContents.send('download:progress', { status: 'downloading', engine, mcVersion: bdsVer, jarName: 'bedrock_server.exe', url: downloadUrl, downloadedBytes: 0, totalBytes: 0, percent: 25 });
-      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.4b' } });
+      const bdsRes = await axios.get(downloadUrl, { responseType: 'arraybuffer', headers: { 'User-Agent': 'ObsiForge/2.1.5b' } });
       fs.writeFileSync(bdsZipPath, Buffer.from(bdsRes.data));
       const zip = new AdmZip(bdsZipPath);
       zip.extractAllTo(serverDir, true);
@@ -3243,7 +3377,7 @@ ipcMain.handle('discord:update-rpc', async (_e, payload) => {
           args: {
             pid: process.pid,
             activity: {
-              details: payload.details || 'ObsiForge v2.1.4b',
+              details: payload.details || 'ObsiForge v2.1.5b',
               state: payload.state || 'Managing Minecraft Server'
             }
           },

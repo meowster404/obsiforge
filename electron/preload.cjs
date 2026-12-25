@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('mcServerAPI', {
   getSystemInfo: () => ipcRenderer.invoke('system:get-info'),
   checkPort: (port, excludeServerId) => ipcRenderer.invoke('system:check-port', port, excludeServerId),
   getTailscaleStatus: () => ipcRenderer.invoke('system:get-tailscale-status'),
+  connectTailscale: (authKey) => ipcRenderer.invoke('system:connect-tailscale', authKey),
   getStorageLocation: () => ipcRenderer.invoke('storage:get-location'),
   chooseStorageLocation: () => ipcRenderer.invoke('storage:choose-location'),
   checkCloudCredentials: (provider) => ipcRenderer.invoke('system:check-cloud-credentials', provider),
